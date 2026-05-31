@@ -7,6 +7,7 @@ export const METRIC_LABELS: Record<StockMetricKey, string> = {
     valuation: "Valuation",
     sentiment: "Sentiment",
     volumeSurge: "Volume Surge",
+    marketCapEquivalent: "Market Cap Equivalent",
 };
 
 export const METRIC_SHORT_LABELS: Record<StockMetricKey, string> = {
@@ -16,6 +17,7 @@ export const METRIC_SHORT_LABELS: Record<StockMetricKey, string> = {
     valuation: "Valuation",
     sentiment: "Sentiment",
     volumeSurge: "Volume Surge",
+    marketCapEquivalent: "Market Cap",
 };
 
 export const METRIC_DESCRIPTIONS: Record<StockMetricKey, string> = {
@@ -25,6 +27,7 @@ export const METRIC_DESCRIPTIONS: Record<StockMetricKey, string> = {
     valuation: "Relative pricing versus peers and historical norms",
     sentiment: "Aggregate investor and analyst sentiment signals",
     volumeSurge: "Relative increase in trading volume versus historical norms",
+    marketCapEquivalent: "Relative scale of market participation and institutional ownership depth",
 };
 
 export function getStockMetric(stock: Stock, key: StockMetricKey): number {

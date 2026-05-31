@@ -2,7 +2,7 @@
 
 import { Plus } from "@untitledui/icons";
 import { cx } from "@/utils/cx";
-import { themes } from "@/src/data/themes";
+import { themes } from "@/src/data";
 
 interface ThemeTabsProps {
     selectedThemeId: string;

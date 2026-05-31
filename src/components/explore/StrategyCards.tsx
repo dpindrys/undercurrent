@@ -1,14 +1,15 @@
 "use client";
 
 import { cx } from "@/utils/cx";
-import { strategies } from "@/src/data/strategies";
+import type { StrategyWithIcon } from "@/src/data";
 
 interface StrategyCardsProps {
+    strategies: StrategyWithIcon[];
     selectedStrategyId: string;
     onStrategyChange: (strategyId: string) => void;
 }
 
-export function StrategyCards({ selectedStrategyId, onStrategyChange }: StrategyCardsProps) {
+export function StrategyCards({ strategies, selectedStrategyId, onStrategyChange }: StrategyCardsProps) {
     return (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             {strategies.map((strategy) => {
