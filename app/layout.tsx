@@ -11,8 +11,8 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-    title: "Undercurrent — Explore",
-    description: "Market undercurrents and stock signals",
+    title: "Undercurrent — Social Arbitrage",
+    description: "Consumer demand signals before Wall Street prices them in",
 };
 
 export const viewport: Viewport = {

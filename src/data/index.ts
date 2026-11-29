@@ -1,17 +1,21 @@
 import { getProfileForTicker } from "@/src/data/profiles";
-import { getSignalsForTicker } from "@/src/data/metrics";
-import {
-    getDefaultStrategyForTheme,
-    getStrategiesForTheme,
-    strategiesById,
-    themes,
-    themesById,
-    defaultThemeId,
-} from "@/src/data/theme-strategies";
+import { getSignalsForTicker, stockSignals } from "@/src/data/metrics";
+import { defaultLensId, lenses, lensesById, strategies, strategiesById, defaultStrategyId } from "@/src/data/lenses";
+import { defaultSectorId, sectors } from "@/src/data/sectors";
 import type { Stock } from "@/src/types/stock";
-import type { StrategyWithIcon } from "@/src/data/theme-strategies";
+import type { SectorFilterId } from "@/src/types/sector";
+import type { StrategyWithIcon } from "@/src/data/lenses";
 
-export { themes, themesById, defaultThemeId, strategiesById, getStrategiesForTheme, getDefaultStrategyForTheme };
+export {
+    sectors,
+    defaultSectorId,
+    lenses,
+    lensesById,
+    defaultLensId,
+    strategies,
+    strategiesById,
+    defaultStrategyId,
+};
 export type { StrategyWithIcon };
 
 export function buildStock(ticker: string): Stock | undefined {
@@ -23,11 +27,16 @@ export function buildStock(ticker: string): Stock | undefined {
     return { ...signals, ...profile };
 }
 
-export function getStocksForStrategy(strategyId: string): Stock[] {
-    const strategy = strategiesById[strategyId];
-    if (!strategy) return [];
+export function getStocksForSector(sectorId: SectorFilterId): Stock[] {
+    const tickers = Object.keys(stockSignals);
 
-    return strategy.tickers.map((ticker) => buildStock(ticker)).filter((stock): stock is Stock => stock !== undefined);
+    return tickers
+        .map((ticker) => buildStock(ticker))
+        .filter((stock): stock is Stock => {
+            if (!stock) return false;
+            if (sectorId === "all") return true;
+            return stock.sectorId === sectorId;
+        });
 }
 
 export function getStocksForTickers(tickers: string[]): Stock[] {
@@ -35,10 +44,10 @@ export function getStocksForTickers(tickers: string[]): Stock[] {
 }
 
 export const stocksByTicker: Record<string, Stock> = Object.fromEntries(
-    [...new Set(Object.values(strategiesById).flatMap((s) => s.tickers))]
+    Object.keys(stockSignals)
         .map((ticker) => {
             const stock = buildStock(ticker);
-            return stock ? [ticker, stock] as const : null;
+            return stock ? ([ticker, stock] as const) : null;
         })
         .filter((entry): entry is [string, Stock] => entry !== null),
 );

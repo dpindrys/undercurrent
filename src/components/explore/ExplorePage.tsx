@@ -1,22 +1,16 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useMemo, useState } from "react";
-import {
-    defaultThemeId,
-    getDefaultStrategyForTheme,
-    getStocksForStrategy,
-    getStrategiesForTheme,
-    stocksByTicker,
-    strategiesById,
-    themesById,
-} from "@/src/data";
-import { AppShell } from "@/src/components/layout/AppShell";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { defaultLensId, lenses, lensesById } from "@/src/data";
+import { useSocialSignals } from "@/hooks/useSocialSignals";
+import { AppShell, type AppNavId } from "@/src/components/layout/AppShell";
 import { MarketUndercurrentsHeader } from "@/src/components/explore/MarketUndercurrentsHeader";
 import { SignalsPanel } from "@/src/components/explore/SignalsPanel";
 import { StockDetailPanel } from "@/src/components/explore/StockDetailPanel";
 import { StrategyCards } from "@/src/components/explore/StrategyCards";
-import { ThemeTabs } from "@/src/components/explore/ThemeTabs";
+import { WatchlistPanel } from "@/src/components/explore/WatchlistPanel";
+import type { SectorFilterId } from "@/src/types/sector";
 
 const BubbleChart = dynamic(() => import("@/src/components/explore/BubbleChart").then((mod) => mod.BubbleChart), {
     ssr: false,
@@ -24,45 +18,42 @@ const BubbleChart = dynamic(() => import("@/src/components/explore/BubbleChart")
 });
 
 export function ExplorePage() {
-    const [selectedThemeId, setSelectedThemeId] = useState(defaultThemeId);
-    const [selectedStrategyId, setSelectedStrategyId] = useState(
-        themesById[defaultThemeId].defaultStrategyId,
-    );
-    const [selectedTicker, setSelectedTicker] = useState("NVDA");
+    const [activeNav, setActiveNav] = useState<AppNavId>("Explore");
+    const [selectedSectorId, setSelectedSectorId] = useState<SectorFilterId>("all");
+    const [selectedLensId, setSelectedLensId] = useState(defaultLensId);
+    const [selectedTicker, setSelectedTicker] = useState("ELF");
     const [isPanelOpen, setIsPanelOpen] = useState(true);
 
-    const selectedTheme = themesById[selectedThemeId];
-    const selectedStrategy = strategiesById[selectedStrategyId];
-    const themeStrategies = useMemo(() => getStrategiesForTheme(selectedThemeId), [selectedThemeId]);
+    const { stocks, stocksByTicker, signalDate, isLoading, isLive, error, liveTickerCount } =
+        useSocialSignals(selectedSectorId);
 
-    const visibleStocks = useMemo(
-        () => getStocksForStrategy(selectedStrategyId),
-        [selectedStrategyId],
-    );
-
-    const selectedStock = stocksByTicker[selectedTicker] ?? visibleStocks[0];
-    const chartSelectedTicker = visibleStocks.some((s) => s.ticker === selectedTicker)
+    const selectedLens = lensesById[selectedLensId];
+    const selectedStock = stocksByTicker[selectedTicker] ?? stocks[0];
+    const chartSelectedTicker = stocks.some((stock) => stock.ticker === selectedTicker)
         ? selectedTicker
-        : visibleStocks[0]?.ticker ?? "";
+        : (stocks[0]?.ticker ?? "");
 
-    const handleThemeChange = useCallback((themeId: string) => {
-        const defaultStrategy = getDefaultStrategyForTheme(themeId);
-        const stocks = getStocksForStrategy(defaultStrategy.id);
+    useEffect(() => {
+        if (!stocks.length) return;
+        if (!stocks.some((stock) => stock.ticker === selectedTicker)) {
+            setSelectedTicker(stocks[0].ticker);
+        }
+    }, [stocks, selectedTicker]);
 
-        setSelectedThemeId(themeId);
-        setSelectedStrategyId(defaultStrategy.id);
-        setSelectedTicker(stocks[0]?.ticker ?? "");
+    const statusLine = useMemo(() => {
+        if (isLoading) return "Connecting to live Supabase signals…";
+        if (error) return `Live feed unavailable — showing mock data (${error})`;
+        if (isLive) return `Live signals for ${liveTickerCount} tickers · ${signalDate}`;
+        return "No live daily_signals yet — showing mock Social Arbitrage universe";
+    }, [error, isLive, isLoading, liveTickerCount, signalDate]);
+
+    const handleSectorChange = useCallback((sectorId: SectorFilterId) => {
+        setSelectedSectorId(sectorId);
         setIsPanelOpen(true);
     }, []);
 
-    const handleStrategyChange = useCallback((strategyId: string) => {
-        const stocks = getStocksForStrategy(strategyId);
-
-        setSelectedStrategyId(strategyId);
-        setSelectedTicker((current) => {
-            if (stocks.some((stock) => stock.ticker === current)) return current;
-            return stocks[0]?.ticker ?? "";
-        });
+    const handleLensChange = useCallback((lensId: string) => {
+        setSelectedLensId(lensId);
         setIsPanelOpen(true);
     }, []);
 
@@ -71,42 +62,52 @@ export function ExplorePage() {
         setIsPanelOpen(true);
     }, []);
 
-    const chartTitle = `${selectedStrategy.name} in ${selectedTheme.name}`;
-
     return (
-        <AppShell>
+        <AppShell activeNav={activeNav} onNavigate={setActiveNav}>
             <main className="min-w-0 flex-1 overflow-y-auto p-6">
                 <MarketUndercurrentsHeader />
+                <p className="mb-6 text-sm text-secondary">{statusLine}</p>
 
-                <div className="mb-6">
-                    <ThemeTabs selectedThemeId={selectedThemeId} onThemeChange={handleThemeChange} />
-                </div>
-
-                <div className="mb-8">
-                    <StrategyCards
-                        strategies={themeStrategies}
-                        selectedStrategyId={selectedStrategyId}
-                        onStrategyChange={handleStrategyChange}
-                    />
-                </div>
-
-                <div className="space-y-8">
-                    <BubbleChart
-                        stocks={visibleStocks}
-                        strategy={selectedStrategy}
+                {activeNav === "Watchlist" ? (
+                    <WatchlistPanel
+                        stocks={stocks}
                         selectedTicker={chartSelectedTicker}
                         onStockSelect={handleStockSelect}
-                        title={chartTitle}
+                        signalDate={signalDate}
+                        isLive={isLive}
+                        isLoading={isLoading}
                     />
+                ) : (
+                    <>
+                        <div className="mb-8">
+                            <StrategyCards
+                                strategies={lenses}
+                                selectedStrategyId={selectedLensId}
+                                onStrategyChange={handleLensChange}
+                            />
+                        </div>
 
-                    <SignalsPanel strategy={selectedStrategy} />
-                </div>
+                        <div className="space-y-8">
+                            <BubbleChart
+                                stocks={stocks}
+                                strategy={selectedLens}
+                                selectedTicker={chartSelectedTicker}
+                                onStockSelect={handleStockSelect}
+                                title={selectedLens.name}
+                                selectedSectorId={selectedSectorId}
+                                onSectorChange={handleSectorChange}
+                            />
+
+                            <SignalsPanel strategy={selectedLens} />
+                        </div>
+                    </>
+                )}
             </main>
 
             {isPanelOpen && selectedStock && (
                 <StockDetailPanel
                     stock={selectedStock}
-                    strategy={selectedStrategy}
+                    strategy={selectedLens}
                     onClose={() => setIsPanelOpen(false)}
                     onRelatedStockSelect={handleStockSelect}
                 />

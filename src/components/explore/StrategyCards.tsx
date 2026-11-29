@@ -11,7 +11,7 @@ interface StrategyCardsProps {
 
 export function StrategyCards({ strategies, selectedStrategyId, onStrategyChange }: StrategyCardsProps) {
     return (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-4 md:grid-cols-3">
             {strategies.map((strategy) => {
                 const isSelected = strategy.id === selectedStrategyId;
                 const Icon = strategy.icon;
@@ -31,11 +31,11 @@ export function StrategyCards({ strategies, selectedStrategyId, onStrategyChange
                         <Icon
                             className={cx(
                                 "mb-3 size-5 stroke-[2px]",
-                                isSelected ? "text-brand-secondary" : "text-fg-quaternary",
+                                isSelected ? "text-brand-secondary" : "text-fg-secondary",
                             )}
                         />
                         <p className="text-sm font-semibold text-primary">{strategy.name}</p>
-                        <p className="mt-1 text-sm text-tertiary">{strategy.description}</p>
+                        <p className="mt-1 text-sm text-secondary">{strategy.description}</p>
                     </button>
                 );
             })}

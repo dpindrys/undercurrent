@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@react-stately/utils": "^3.12.1",
+    "@supabase/supabase-js": "^2.119.2",
     "@tailwindcss/typography": "^0.5.19",
     "@untitledui/icons": "^0.0.22",
     "input-otp": "^1.4.2",
