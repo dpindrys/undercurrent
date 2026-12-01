@@ -20,6 +20,17 @@ const SORT_OPTIONS: Array<{ id: SortMode; label: string }> = [
     { id: "biggest-rally", label: "Biggest 30d Rally" },
 ];
 
+const SORT_EXPLAINERS: Record<SortMode, string> = {
+    "most-unpriced":
+        "Ordered by biggest disconnect — strong consumer buying buzz while the 30-day stock price is still flat or lagging.",
+    "highest-buzz":
+        "Ordered by strongest real-world consumer chatter across Reddit, TikTok, Instagram, and search.",
+    "biggest-drop":
+        "Ordered by steepest 30-day stock pullback — spotting contrarian dips where customer demand holds firm.",
+    "biggest-rally":
+        "Ordered by strongest 30-day stock gain — showing which consumer trends Wall Street has already chased.",
+};
+
 const SELECT_CLASS =
     "appearance-none rounded-lg bg-white py-2 pr-10 pl-3 text-sm font-semibold text-slate-900 ring-1 ring-slate-300 outline-none";
 
@@ -166,6 +177,10 @@ export function DiscoveryToolbar({
                     </button>
                 </div>
             </div>
+
+            <p className="max-w-3xl text-sm leading-relaxed text-slate-500">
+                {SORT_EXPLAINERS[sort]}
+            </p>
 
             <div
                 className={cx(

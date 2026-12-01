@@ -9,10 +9,13 @@ import os
 import re
 import sys
 import time
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
 from datetime import date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Callable, TypeVar
+from urllib.parse import quote as url_quote
 from urllib.parse import urlparse
 
 import httpx
@@ -654,6 +657,15 @@ def classify_signal(text: str) -> str:
     return "Social Signal"
 
 
+def strip_markdown(text: str) -> str:
+    """Remove common markdown ornaments (###, **, *) from receipt quotes."""
+    cleaned = text or ""
+    cleaned = re.sub(r"^#{1,6}\s*", "", cleaned, flags=re.M)
+    cleaned = re.sub(r"[#*_`]{1,}", " ", cleaned)
+    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 def _posts_from_reddit_listing(
     children: list[dict[str, Any]],
     keyword: str,
@@ -662,8 +674,8 @@ def _posts_from_reddit_listing(
     posts: list[dict[str, Any]] = []
     for child in children:
         data = child.get("data") or child
-        title = (data.get("title") or "").strip()
-        selftext = (data.get("selftext") or "").strip()
+        title = strip_markdown((data.get("title") or "").strip())
+        selftext = strip_markdown((data.get("selftext") or "").strip())
         if selftext.lower() in {"[removed]", "[deleted]"}:
             selftext = ""
         selftext = selftext[:500]
@@ -672,7 +684,7 @@ def _posts_from_reddit_listing(
             quote = f"{title}. {selftext}"
         else:
             quote = title or selftext
-        quote = re.sub(r"\s+", " ", quote).strip()
+        quote = strip_markdown(re.sub(r"\s+", " ", quote).strip())
         if not quote:
             continue
         subreddit = (data.get("subreddit") or default_subreddit or "reddit").strip()
@@ -712,9 +724,13 @@ def _reddit_get_json(url: str, params: dict[str, str]) -> dict[str, Any] | None:
             resp = http.get(url, params=params)
             time.sleep(REDDIT_SLEEP_SEC)
             if resp.status_code == 429:
-                time.sleep(REDDIT_SLEEP_SEC)
+                time.sleep(REDDIT_SLEEP_SEC * 2)
                 resp = http.get(url, params=params)
                 time.sleep(REDDIT_SLEEP_SEC)
+            if resp.status_code in {403, 429}:
+                # Cloud runners often get blocked — callers fall back to RSS/DDGS.
+                print(f"  reddit .json blocked ({resp.status_code}) → fallbacks")
+                return None
             if resp.status_code >= 400 or "application/json" not in (
                 resp.headers.get("content-type") or ""
             ):
@@ -722,6 +738,188 @@ def _reddit_get_json(url: str, params: dict[str, str]) -> dict[str, Any] | None:
             return resp.json()
 
     return run_with_timeout(_fetch, label="reddit GET", default=None)
+
+
+def _parse_rss_datetime(value: str | None) -> float:
+    if not value:
+        return 0.0
+    raw = value.strip()
+    try:
+        return parsedate_to_datetime(raw).timestamp()
+    except (TypeError, ValueError, IndexError, OverflowError):
+        pass
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _html_to_text(html: str) -> str:
+    text = re.sub(r"(?is)<script[^>]*>.*?</script>", " ", html or "")
+    text = re.sub(r"(?is)<style[^>]*>.*?</style>", " ", text)
+    text = re.sub(r"(?is)<br\s*/?>", " ", text)
+    text = re.sub(r"(?is)</p>", " ", text)
+    text = re.sub(r"(?is)<[^>]+>", " ", text)
+    text = (
+        text.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", '"')
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+    )
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _posts_from_reddit_rss(
+    xml_text: str,
+    keyword: str,
+    default_subreddit: str | None = None,
+) -> list[dict[str, Any]]:
+    """Parse Reddit Atom/RSS search feeds into the shared post shape."""
+    if not xml_text or not xml_text.strip():
+        return []
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return []
+
+    ns = {
+        "atom": "http://www.w3.org/2005/Atom",
+        "media": "http://search.yahoo.com/mrss/",
+        "content": "http://purl.org/rss/1.0/modules/content/",
+    }
+    entries = root.findall("atom:entry", ns) or root.findall("entry")
+    if not entries:
+        channel = root.find("channel")
+        entries = list(channel.findall("item")) if channel is not None else []
+
+    children: list[dict[str, Any]] = []
+    for entry in entries:
+        title = (
+            (entry.findtext("atom:title", default="", namespaces=ns) or entry.findtext("title") or "")
+            .strip()
+        )
+        link_el = entry.find("atom:link", ns)
+        link = ""
+        if link_el is not None:
+            link = (link_el.attrib.get("href") or "").strip()
+        if not link:
+            link = (entry.findtext("link") or "").strip()
+        content = (
+            entry.findtext("atom:content", default="", namespaces=ns)
+            or entry.findtext("content:encoded", default="", namespaces=ns)
+            or entry.findtext("description")
+            or entry.findtext("atom:summary", default="", namespaces=ns)
+            or ""
+        )
+        body = _html_to_text(content)[:500]
+        cat = entry.find("atom:category", ns)
+        subreddit = default_subreddit or "reddit"
+        if cat is not None:
+            label = (cat.attrib.get("label") or cat.attrib.get("term") or "").strip()
+            if label.lower().startswith("r/"):
+                subreddit = label[2:]
+            elif label:
+                subreddit = label
+        updated = (
+            entry.findtext("atom:updated", default="", namespaces=ns)
+            or entry.findtext("updated")
+            or entry.findtext("pubDate")
+            or entry.findtext("published")
+            or ""
+        )
+        children.append(
+            {
+                "title": title,
+                "selftext": body,
+                "url": link,
+                "permalink": link,
+                "subreddit": subreddit,
+                "score": 1,
+                "num_comments": 0,
+                "created_utc": _parse_rss_datetime(updated),
+            }
+        )
+    return _posts_from_reddit_listing(children, keyword, default_subreddit=default_subreddit)
+
+
+def reddit_search_rss(
+    keyword: str,
+    subreddit: str | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Public Reddit RSS search — often still reachable when .json returns 403/429
+    from GitHub Actions / cloud runner IPs.
+    """
+    if subreddit:
+        path = f"/r/{subreddit}/search.rss?q={url_quote(keyword)}&restrict_sr=1&sort=new&t=month"
+    else:
+        path = f"/search.rss?q={url_quote(keyword)}&sort=new&t=month"
+    url = f"https://www.reddit.com{path}"
+
+    def _fetch() -> str | None:
+        with http_client(headers={"User-Agent": USER_AGENT}, follow_redirects=True) as http:
+            resp = http.get(url)
+            time.sleep(REDDIT_SLEEP_SEC)
+            if resp.status_code >= 400:
+                print(f"  reddit RSS blocked ({resp.status_code})")
+                return None
+            return resp.text
+
+    xml_text = run_with_timeout(_fetch, label="reddit RSS", default=None)
+    if not xml_text:
+        return []
+    posts = _posts_from_reddit_rss(xml_text, keyword, default_subreddit=subreddit)
+    if posts:
+        print(f"  reddit RSS fallback: {len(posts)} posts for '{keyword}'")
+    return posts
+
+
+def reddit_search_ddgs(keyword: str) -> list[dict[str, Any]]:
+    """DuckDuckGo `site:reddit.com` fallback when Reddit endpoints are empty/blocked."""
+    client = _get_ddgs_client()
+    if client is None:
+        return []
+    query = f'site:reddit.com "{keyword}"'
+
+    def _search() -> list[Any]:
+        return list(client.text(query, timelimit="m", max_results=25) or [])
+
+    rows = run_with_timeout(_search, label="DDGS reddit", default=None)
+    time.sleep(DDGS_SLEEP_SEC)
+    if not rows:
+        return []
+
+    children: list[dict[str, Any]] = []
+    for idx, row in enumerate(rows, start=1):
+        link = (row.get("href") or row.get("link") or "").strip()
+        title = strip_markdown((row.get("title") or "").strip())
+        snippet = strip_markdown((row.get("body") or row.get("snippet") or "").strip())
+        if not link or "reddit.com" not in link.lower():
+            continue
+        if is_boilerplate_receipt(title or snippet, link):
+            continue
+        sub = "reddit"
+        match = re.search(r"reddit\.com/r/([^/?#]+)", link, flags=re.I)
+        if match:
+            sub = match.group(1)
+        children.append(
+            {
+                "title": title,
+                "selftext": snippet[:500],
+                "url": link,
+                "permalink": link,
+                "subreddit": sub,
+                "score": max(1, 18 - idx),
+                "num_comments": 0,
+                "created_utc": datetime.now(tz=timezone.utc).timestamp(),
+            }
+        )
+    posts = _posts_from_reddit_listing(children, keyword)
+    if posts:
+        print(f"  reddit DDGS fallback: {len(posts)} posts for '{keyword}'")
+    return posts
 
 
 def reddit_search_official(subreddit: str, keyword: str) -> list[dict[str, Any]]:
@@ -751,10 +949,15 @@ def reddit_search_general(keyword: str) -> list[dict[str, Any]]:
         "type": "link",
     }
     payload = _reddit_get_json(url, params)
-    if not payload:
-        return []
-    children = ((payload.get("data") or {}).get("children")) or []
-    return _posts_from_reddit_listing(children, keyword)
+    posts: list[dict[str, Any]] = []
+    if payload:
+        children = ((payload.get("data") or {}).get("children")) or []
+        posts = _posts_from_reddit_listing(children, keyword)
+    if not posts:
+        posts = reddit_search_rss(keyword)
+    if not posts:
+        posts = reddit_search_ddgs(keyword)
+    return posts
 
 
 def reddit_search_arctic(subreddit: str, keyword: str, days: int = 30) -> list[dict[str, Any]]:
@@ -790,6 +993,10 @@ def reddit_search(subreddit: str, keyword: str, days: int = 30) -> list[dict[str
     posts = reddit_search_official(subreddit, keyword)
     if not posts:
         posts = reddit_search_arctic(subreddit, keyword, days=days)
+    if not posts:
+        posts = reddit_search_rss(keyword, subreddit=subreddit)
+    if not posts:
+        posts = reddit_search_ddgs(keyword)
     return filter_posts_by_age(posts, days=days)
 
 
@@ -1165,18 +1372,35 @@ def score_buying_intent(posts: list[dict[str, Any]]) -> tuple[int, int]:
     """
     Buying Intent (demand_conviction): engagement-weighted intent language.
     Active brands with real posts typically land ~30–90 rather than 0.
+    Soft floor from keyword density so cloud RSS/DDGS posts still differentiate.
     """
     weights = [intent_engagement_weight(p) for p in posts]
     intent_hits = sum(1 for w in weights if w > 0)
     total_weight = sum(weights)
+    density = intent_hits / max(len(posts), 1) if posts else 0.0
     if intent_hits == 0 or total_weight <= 0:
+        # Thin-but-real chatter: keep a continuous low score instead of hard zero
+        # so Buying Buzz doesn't collapse onto a single plateau.
+        if posts:
+            return clamp(8 + min(18.0, len(posts) * 1.4)), 0
         return 0, 0
 
     # Base from cumulative engagement + hit count; calibrated for ~25 posts/month.
     engagement_score = min(70.0, total_weight * 3.2)
     hit_bonus = min(25.0, intent_hits * 3.5)
-    coverage = min(15.0, (intent_hits / max(len(posts), 1)) * 40.0)
+    coverage = min(18.0, density * 45.0)
     return clamp(engagement_score + hit_bonus + coverage), intent_hits
+
+
+def recency_bonus(posts: list[dict[str, Any]], hours: int = 72) -> float:
+    """0–25 bonus for consumer posts created in the last N hours."""
+    cutoff = datetime.now(tz=timezone.utc).timestamp() - hours * 3600
+    recent = 0
+    for post in posts:
+        created = float(post.get("created_utc") or 0)
+        if created >= cutoff:
+            recent += 1
+    return min(25.0, recent * 4.0)
 
 
 # ── Receipt Gatekeeper ───────────────────────────────────────────────────────
@@ -1195,7 +1419,7 @@ def consumer_platform_label(post: dict[str, Any]) -> str:
 
 
 def _clip_receipt_quote(text: str) -> str:
-    cleaned = re.sub(r"\s+", " ", (text or "").strip().strip("\"'"))
+    cleaned = strip_markdown(re.sub(r"\s+", " ", (text or "").strip().strip("\"'")))
     if len(cleaned) <= RECEIPT_MAX_CHARS:
         return cleaned
     cut = cleaned[: RECEIPT_MAX_CHARS - 1].rsplit(" ", 1)[0]
@@ -1243,7 +1467,12 @@ def post_matches_brand(post: dict[str, Any], brand_terms: list[str]) -> bool:
     if not brand_terms:
         return False
     blob = post_text_blob(post)
-    return any(term_in_text(term, blob) for term in brand_terms)
+    if any(term_in_text(term, blob) for term in brand_terms):
+        return True
+    # DDGS/RSS snippets are often truncated — trust the search keyword that fetched the post
+    # when it is itself one of the configured brand terms.
+    kw = str(post.get("keyword") or "").strip().lower()
+    return bool(kw) and any(term_in_text(term, kw) or term_in_text(kw, term) for term in brand_terms)
 
 
 def is_negative_sentiment(post: dict[str, Any]) -> bool:
@@ -1717,27 +1946,50 @@ def compute_social_metrics(
 
     trends = fetch_google_trends(keywords)
     trend_avg = sum(trends) / len(trends) if trends else 0.0
+    # Trend delta: recent interest vs earlier window in the sparkline series.
+    if trends and len(trends) >= 4:
+        mid = len(trends) // 2
+        earlier = sum(trends[:mid]) / max(mid, 1)
+        later = sum(trends[mid:]) / max(len(trends) - mid, 1)
+        trend_delta = max(0.0, later - earlier)
+    else:
+        trend_delta = 0.0
 
-    # Social velocity / buyingBuzz input: consumer Reddit + Trends + social video.
+    positive_posts = [p for p in all_posts if not is_negative_sentiment(p)]
+    # When Reddit .json is blocked, social-video titles/snippets still carry buying-intent language.
+    consumer_intent_pool = dedupe_posts(positive_posts + social_video_receipts)
+    recent_boost = recency_bonus(consumer_intent_pool)
+
+    # Social velocity / buyingBuzz input: continuous volume + recency + trends + video.
     # Investor chatter is intentionally excluded — it feeds pricedInPct instead.
-    reddit_component = clamp(mention_score * 3.2)
-    trends_component = clamp(trend_avg)
+    volume_component = clamp(
+        mention_score * 2.6
+        + min(28.0, len(consumer_intent_pool) * 1.8)
+        + recent_boost
+    )
+    reddit_component = volume_component
+    trends_component = clamp(0.75 * trend_avg + 0.45 * trend_delta)
     if social_video_score > 0:
         social_velocity = clamp(
-            0.50 * reddit_component + 0.25 * trends_component + 0.25 * social_video_score
+            0.46 * reddit_component
+            + 0.22 * trends_component
+            + 0.22 * social_video_score
+            + 0.10 * recent_boost
         )
     else:
-        social_velocity = clamp(0.65 * reddit_component + 0.35 * trends_component)
+        social_velocity = clamp(
+            0.58 * reddit_component + 0.30 * trends_component + 0.12 * recent_boost
+        )
 
     breadth = clamp(
         (len(active_subs) / max(len(subreddits), 1)) * 40
         + (1 if trends else 0) * 15
         + (1 if social_video_score > 0 else 0) * 15
-        + min(len(all_posts), 25) * 1.2
+        + min(len(all_posts) + len(social_video_receipts), 25) * 1.2
+        + min(12.0, recent_boost * 0.4)
     )
 
-    positive_posts = [p for p in all_posts if not is_negative_sentiment(p)]
-    demand_conviction, intent_hits = score_buying_intent(positive_posts)
+    demand_conviction, intent_hits = score_buying_intent(consumer_intent_pool)
 
     # If majority of brand-matched posts are negative, crush buyingBuzz so backlash
     # never paints as green Unpriced Buzz.
@@ -2082,10 +2334,11 @@ def apply_cohort_normalization(gathered: list[dict[str, Any]]) -> None:
     """
     Percentile-normalize Consumer Demand Strength across the batch into ~10–96.
     Buying Interest (demand_conviction) keeps its absolute engagement score so
-    mid-tier intent can land near 40–60. Percentile-remapping intent while
-    forcing true zeros to stay 0 created a bimodal chart (0 vs ~70–92).
-    Velocity absorbs the residual so (velocity + conviction) / 2 tracks the
-    cohort demand target.
+    mid-tier intent can land near 40–60.
+
+    When intent is thin (cloud Reddit blocks → conviction≈0), do NOT slam the
+    residual into velocity (`2*target - 0`), which previously forced velocity≈100
+    and locked frontend Buying Buzz at a flat 60 via `0.6v + 0.4d`.
     """
     if not gathered:
         return
@@ -2095,10 +2348,14 @@ def apply_cohort_normalization(gathered: list[dict[str, Any]]) -> None:
 
     for item, target_demand in zip(gathered, scaled_demands):
         social = item["social"]
-        # Keep absolute Buying Interest from score_buying_intent (0 stays 0).
         intent_out = clamp(float(social["demand_conviction"]))
-        # Solve (velocity + conviction) / 2 ≈ target_demand
-        velocity_out = clamp(2 * target_demand - intent_out)
+        raw_velocity = float(social["social_velocity"])
+        if intent_out <= 12:
+            # Preserve continuous absolute velocity; gently pull toward cohort target.
+            velocity_out = clamp(0.55 * raw_velocity + 0.45 * target_demand)
+        else:
+            # Solve (velocity + conviction) / 2 ≈ target_demand
+            velocity_out = clamp(2 * target_demand - intent_out)
         social["demand_conviction"] = intent_out
         social["social_velocity"] = velocity_out
         social["demand_strength"] = clamp((velocity_out + intent_out) / 2)

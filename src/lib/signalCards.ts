@@ -92,10 +92,43 @@ function isValidPlatformReceipt(receipt: SocialReceipt): boolean {
     return true;
 }
 
-export function computeBuyingBuzz(stock: Pick<Stock, "socialVelocity" | "scarcityIntent">): number {
-    return Math.round(
-        Math.min(100, Math.max(0, stock.socialVelocity * 0.6 + stock.scarcityIntent * 0.4)),
+/**
+ * Continuous Buying Buzz (15–98).
+ * Avoids the flat `60` plateau from `0.6*velocity + 0.4*intent` when Reddit
+ * blocks cloud IPs (velocity≈100, intent≈0 → every card stuck at 60).
+ */
+export function computeBuyingBuzz(
+    stock: Pick<Stock, "socialVelocity" | "scarcityIntent" | "socialSources" | "breadth">,
+): number {
+    const sources = stock.socialSources;
+    const reddit = sources?.reddit ?? 0;
+    const tiktok = sources?.tiktok ?? 0;
+    const instagram = sources?.instagram ?? 0;
+    const facebook = sources?.facebook ?? 0;
+    const trends = sources?.trends ?? 0;
+
+    // Soft-saturating platform volume so post counts stay distinctive.
+    const volumeScore = Math.min(
+        100,
+        Math.log1p(reddit) * 14 +
+            Math.log1p(tiktok) * 18 +
+            Math.log1p(instagram) * 16 +
+            Math.log1p(facebook) * 12 +
+            (trends > 0 ? 12 : 0),
     );
+    const intentDensity = Math.min(100, stock.scarcityIntent);
+    const velocity = Math.min(100, stock.socialVelocity);
+    const breadth = Math.min(100, stock.breadth ?? 0);
+    const trendDelta = trends > 0 ? 8 + Math.min(10, trends * 4) : 0;
+
+    const raw =
+        volumeScore * 0.34 +
+        intentDensity * 0.28 +
+        velocity * 0.22 +
+        breadth * 0.1 +
+        trendDelta * 0.06;
+
+    return Math.round(Math.min(98, Math.max(15, raw)));
 }
 
 function clampScore(value: number): number {

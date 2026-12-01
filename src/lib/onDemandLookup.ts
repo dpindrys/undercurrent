@@ -85,8 +85,17 @@ function isBoilerplate(text: string, url: string): boolean {
     return BOILERPLATE_RE.test(`${text}\n${url}`);
 }
 
+function stripMarkdown(text: string): string {
+    return text
+        .replace(/^#{1,6}\s*/gm, "")
+        .replace(/[#*_`]{1,}/g, " ")
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
 function clipQuote(text: string, max = 160): string {
-    const cleaned = text.replace(/\s+/g, " ").trim();
+    const cleaned = stripMarkdown(text.replace(/\s+/g, " ").trim());
     if (cleaned.length <= max) return cleaned;
     const cut = cleaned.slice(0, max - 1).replace(/\s+\S*$/, "");
     return `${cut || cleaned.slice(0, max - 1)}…`;
