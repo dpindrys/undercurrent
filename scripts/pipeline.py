@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -20,19 +21,36 @@ from supabase import Client, create_client
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TEST_TICKERS = ["ELF", "CELH", "ONON", "CAVA", "DUOL", "ASTS", "RKLB", "DECK", "WING", "RBLX"]
+QUICK_TEST_TICKERS = ["DECK", "ELF", "ONON", "CAVA", "RBLX"]
 REDDIT_SLEEP_SEC = 1.5
+DDGS_SLEEP_SEC = 1.2
 USER_AGENT = "undercurrent-pipeline/1.0 (social-arbitrage research; local)"
+SOCIAL_PLATFORMS = (
+    ("tiktok.com", "TikTok"),
+    ("instagram.com", "Instagram"),
+    ("facebook.com", "Facebook"),
+)
 HIGH_INTENT_PATTERNS = [
-    r"\bsold[\s-]?out\b",
-    r"\brestock\b",
     r"\bbought\b",
     r"\bordered\b",
-    r"\bswitched\b",
+    r"\btried\b",
+    r"\bobsessed\b",
+    r"\bworth it\b",
+    r"\bsold[\s-]?out\b",
+    r"\brestock\b",
+    r"\brecommend(?:ed|ing)?\b",
+    r"\bfavo(?:u)?rite\b",
+    r"\bdaily\b",
     r"\bupgraded\b",
-    r"\bwaitlist\b",
+    r"\bswitched\b",
+    r"\blines?\b",
+    r"\bwait(?:list|ing|ed)?\b",
     r"\bout of stock\b",
     r"\bnotify me\b",
     r"\bback[\s-]?order\b",
+    r"\bpick(?:ed)? up\b",
+    r"\brepurchase[sd]?\b",
+    r"\bmust[\s-]?have\b",
 ]
 # Drop complaint/support titles from Real Consumer Proof receipts.
 COMPLAINT_PATTERNS = [
@@ -43,9 +61,53 @@ COMPLAINT_PATTERNS = [
     r"\bfakes\b",
     r"\bdefect\b",
     r"\bcustomer service\b",
+    r"\brefund\b",
+    r"\bscam\b",
+    r"\blawsuit\b",
+    r"\bwarranty\b",
+    r"\bcomplaint\b",
+]
+SPAM_PATTERNS = [
+    r"\bgiveaway\b",
+    r"\bfree\s+gift\b",
+    r"\bfollow\s+for\b",
+    r"\blink\s+in\s+bio\b",
+    r"\b#ad\b",
+    r"\b#sponsored\b",
+    r"\bcode\s+\w+\s+for\b",
+    r"\bdm\s+me\b",
+]
+SIZING_ONLY_PATTERNS = [
+    r"\bwhat\s+size\b",
+    r"\bsizing\s+help\b",
+    r"\btts\b",
+    r"\brun\s+large\b",
+    r"\brun\s+small\b",
+    r"\bsize\s+chart\b",
+]
+RECEIPT_MIN_CHARS = 60
+RECEIPT_MAX_CHARS = 160
+# Non-LLM fallback: accept short but real consumer receipts (>=30 chars).
+RECEIPT_HEURISTIC_MIN_CHARS = 30
+# Explicit CS/defect complaints only — used by the loose heuristic gatekeeper.
+HEURISTIC_COMPLAINT_PATTERNS = [
+    r"\brefund\b",
+    r"\bhorrid\b",
+    r"\bbroken\b",
 ]
 MASSIVE_BASE = "https://api.massive.com"
+MASSIVE_TIMEOUT_SEC = 25.0
+SERPAPI_BASE = "https://serpapi.com/search.json"
+# Investor / meta-chatter subs — scored separately from niche consumer demand.
+FINANCE_SUBREDDITS = ["wallstreetbets", "stocks", "ValueInvesting", "investing"]
+FINANCE_SUBREDDIT_SET = {s.lower() for s in FINANCE_SUBREDDITS}
+INVESTOR_LOOKBACK_DAYS = 14
+# Pump-and-dump / illiquidity guardrails for small-cap universe.
+MIN_PRICE_USD = 0.50
+MIN_AVG_DOLLAR_VOLUME = 300_000.0
 _HAS_CURRENT_PRICE_COLUMN: bool | None = None
+_HAS_INVESTOR_CHATTER_COLUMN: bool | None = None
+_HAS_SOCIAL_SOURCES_COLUMN: bool | None = None
 
 
 def clamp(value: float, low: float = 0.0, high: float = 100.0) -> int:
@@ -61,6 +123,45 @@ def normalize_series(values: list[float]) -> list[int]:
     return [clamp((v - lo) / (hi - lo) * 100) for v in values]
 
 
+def percentile_scale(values: list[float], low: float = 10.0, high: float = 96.0) -> list[int]:
+    """Rank-based scale into [low, high]. Ties share the average rank."""
+    n = len(values)
+    if n == 0:
+        return []
+    if n == 1:
+        return [clamp((low + high) / 2, low, high)]
+
+    order = sorted(range(n), key=lambda i: values[i])
+    ranks = [0.0] * n
+    i = 0
+    while i < n:
+        j = i
+        while j + 1 < n and values[order[j + 1]] == values[order[i]]:
+            j += 1
+        avg_rank = (i + j) / 2.0
+        for k in range(i, j + 1):
+            ranks[order[k]] = avg_rank
+        i = j + 1
+
+    span = high - low
+    return [clamp(low + (r / (n - 1)) * span, low, high) for r in ranks]
+
+
+def has_intent(text: str) -> bool:
+    return any(re.search(pat, text) for pat in HIGH_INTENT_PATTERNS)
+
+
+def intent_engagement_weight(post: dict[str, Any]) -> float:
+    """Engagement-weighted intent contribution for a single post."""
+    if not has_intent(post.get("body") or ""):
+        return 0.0
+    score = max(0, int(post.get("score") or 0))
+    comments = max(0, int(post.get("num_comments") or 0))
+    # Soft-log engagement so a few viral posts don't dominate entirely.
+    engagement = 1.0 + min(score, 200) / 25.0 + min(comments, 100) / 20.0
+    return engagement
+
+
 def load_env() -> dict[str, str | None]:
     load_dotenv(ROOT / ".env")
     load_dotenv(ROOT / ".env.local", override=True)
@@ -68,6 +169,9 @@ def load_env() -> dict[str, str | None]:
     url = (os.getenv("SUPABASE_URL") or os.getenv("NEXT_PUBLIC_SUPABASE_URL") or "").rstrip("/")
     key = os.getenv("SUPABASE_SECRET_KEY") or os.getenv("SUPABASE_SERVICE_ROLE_KEY") or ""
     massive = os.getenv("MASSIVE_API_KEY") or ""
+    serpapi = (os.getenv("SERPAPI_KEY") or "").strip()
+    openai_key = (os.getenv("OPENAI_API_KEY") or "").strip()
+    anthropic_key = (os.getenv("ANTHROPIC_API_KEY") or "").strip()
 
     if not url or not key:
         raise SystemExit("Missing SUPABASE_URL and/or SUPABASE_SECRET_KEY in .env")
@@ -81,8 +185,24 @@ def load_env() -> dict[str, str | None]:
             "MASSIVE_API_KEY is not set in .env — falling back to yfinance for "
             "30-day bars/volume. Insider Form 4 fields will be empty until a Massive key is provided."
         )
+    if not serpapi:
+        print(
+            "SERPAPI_KEY is not set — TikTok/Instagram/Facebook will use DuckDuckGo "
+            "(duckduckgo-search / ddgs) fallback with weekly timelimit."
+        )
+    if not openai_key and not anthropic_key:
+        print(
+            "OPENAI_API_KEY / ANTHROPIC_API_KEY not set — Receipt Gatekeeper uses heuristic fallback."
+        )
 
-    return {"SUPABASE_URL": url, "SUPABASE_SECRET_KEY": key, "MASSIVE_API_KEY": massive or None}
+    return {
+        "SUPABASE_URL": url,
+        "SUPABASE_SECRET_KEY": key,
+        "MASSIVE_API_KEY": massive or None,
+        "SERPAPI_KEY": serpapi or None,
+        "OPENAI_API_KEY": openai_key or None,
+        "ANTHROPIC_API_KEY": anthropic_key or None,
+    }
 
 
 def get_client(url: str, key: str) -> Client:
@@ -103,15 +223,31 @@ def fetch_tickers(client: Client, only: list[str] | None) -> list[dict[str, Any]
 # ── Market data ──────────────────────────────────────────────────────────────
 
 
+def _massive_get_json(url: str, params: dict[str, Any], *, label: str) -> dict[str, Any] | None:
+    """GET Massive JSON with timeout / 5xx handling. Returns None to trigger fallbacks."""
+    try:
+        with httpx.Client(timeout=MASSIVE_TIMEOUT_SEC) as http:
+            resp = http.get(url, params=params)
+            if resp.status_code in {408, 429, 500, 502, 503, 504}:
+                print(f"  Massive {label} unavailable ({resp.status_code}); will fall back")
+                return None
+            if resp.status_code >= 400:
+                print(f"  Massive {label} failed ({resp.status_code})")
+                return None
+            return resp.json()
+    except Exception as exc:  # noqa: BLE001
+        print(f"  Massive {label} error ({exc}); will fall back")
+        return None
+
+
 def fetch_bars_massive(ticker: str, api_key: str, days: int = 40) -> list[dict[str, Any]]:
     end = date.today()
     start = end - timedelta(days=days)
     url = f"{MASSIVE_BASE}/v2/aggs/ticker/{ticker}/range/1/day/{start.isoformat()}/{end.isoformat()}"
     params = {"adjusted": "true", "sort": "asc", "limit": 50000, "apiKey": api_key}
-    with httpx.Client(timeout=30.0) as http:
-        resp = http.get(url, params=params)
-        resp.raise_for_status()
-        payload = resp.json()
+    payload = _massive_get_json(url, params, label=f"aggs/{ticker}")
+    if not payload:
+        return []
     results = payload.get("results") or []
     bars = []
     for row in results:
@@ -125,34 +261,196 @@ def fetch_bars_massive(ticker: str, api_key: str, days: int = 40) -> list[dict[s
     return bars
 
 
+def _bars_from_price_frame(frame: Any) -> list[dict[str, Any]]:
+    if frame is None or getattr(frame, "empty", True):
+        return []
+    bars: list[dict[str, Any]] = []
+    for idx, row in frame.iterrows():
+        close = row.get("Close")
+        if close is None or (isinstance(close, float) and close != close):  # NaN
+            continue
+        try:
+            close_f = float(close)
+            volume_f = float(row.get("Volume") or 0)
+        except (TypeError, ValueError):
+            continue
+        ts = idx
+        day = ts.date().isoformat() if hasattr(ts, "date") else str(ts)[:10]
+        bars.append({"date": day, "close": close_f, "volume": volume_f})
+    return bars
+
+
 def fetch_bars_yfinance(ticker: str, days: int = 45) -> list[dict[str, Any]]:
     import yfinance as yf
 
     frame = yf.Ticker(ticker).history(period=f"{days}d", auto_adjust=True)
-    if frame is None or frame.empty:
-        return []
-    bars = []
-    for idx, row in frame.iterrows():
-        bars.append(
-            {
-                "date": idx.date().isoformat(),
-                "close": float(row["Close"]),
-                "volume": float(row.get("Volume") or 0),
-            }
+    return _bars_from_price_frame(frame)
+
+
+def batch_fetch_bars_yfinance(tickers: list[str], period: str = "1mo") -> dict[str, list[dict[str, Any]]]:
+    """
+    Batch-download OHLCV for many tickers via yfinance.download.
+    Target: full universe price refresh in a few seconds.
+    """
+    import time as _time
+
+    import yfinance as yf
+
+    symbols = [t.upper().strip() for t in tickers if t]
+    if not symbols:
+        return {}
+
+    started = _time.perf_counter()
+    try:
+        raw = yf.download(
+            tickers=" ".join(symbols),
+            period=period,
+            group_by="ticker",
+            auto_adjust=True,
+            threads=True,
+            progress=False,
         )
-    return bars
+    except Exception as exc:  # noqa: BLE001
+        print(f"  batch yfinance.download failed ({exc}); falling back per-ticker")
+        out: dict[str, list[dict[str, Any]]] = {}
+        for symbol in symbols:
+            out[symbol] = fetch_bars_yfinance(symbol)
+        return out
+
+    out = {}
+    multi = hasattr(raw, "columns") and getattr(raw.columns, "nlevels", 1) > 1
+    if multi:
+        level0 = set(raw.columns.get_level_values(0))
+        for symbol in symbols:
+            if symbol in level0:
+                out[symbol] = _bars_from_price_frame(raw[symbol])
+            else:
+                out[symbol] = []
+    else:
+        # Single-ticker download returns a flat OHLCV frame.
+        bars = _bars_from_price_frame(raw)
+        if len(symbols) == 1:
+            out[symbols[0]] = bars
+        else:
+            for symbol in symbols:
+                out[symbol] = bars if symbol == symbols[0] else []
+
+    elapsed = _time.perf_counter() - started
+    with_bars = sum(1 for bars in out.values() if bars)
+    print(f"  batch prices: {with_bars}/{len(symbols)} tickers in {elapsed:.2f}s (period={period})")
+    return out
 
 
-def fetch_bars(ticker: str, massive_key: str | None) -> tuple[list[dict[str, Any]], str]:
+def fetch_bars(
+    ticker: str,
+    massive_key: str | None,
+    prefetched: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], str]:
+    # Prefer live Massive aggregates when configured; prefetched yfinance is fallback cache.
     if massive_key:
-        try:
-            bars = fetch_bars_massive(ticker, massive_key)
-            if bars:
-                return bars, "massive"
-        except Exception as exc:  # noqa: BLE001
-            print(f"  [{ticker}] Massive bars failed ({exc}); falling back to yfinance")
+        bars = fetch_bars_massive(ticker, massive_key)
+        if bars:
+            return bars, "massive"
+    if prefetched:
+        return prefetched, "yfinance-batch"
     bars = fetch_bars_yfinance(ticker)
     return bars, "yfinance"
+
+
+def score_news_coverage(article_count: int) -> int:
+    """Map 14d financial-media article volume into 0–100 priced-in pressure."""
+    if article_count <= 0:
+        return 0
+    return clamp(article_count * 14 + min(20, article_count * 2))
+
+
+def fetch_news_massive(ticker: str, api_key: str, days: int = 14) -> tuple[int, str]:
+    """Massive / Polygon reference news over the past N days."""
+    start = (datetime.now(tz=timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    url = f"{MASSIVE_BASE}/v2/reference/news"
+    params = {
+        "ticker": ticker,
+        "published_utc.gte": start,
+        "order": "desc",
+        "limit": 50,
+        "apiKey": api_key,
+    }
+    payload = _massive_get_json(url, params, label=f"news/{ticker}")
+    if payload is None:
+        return -1, "massive-unavailable"  # signal fallback
+    results = payload.get("results") or []
+    count = len(results)
+    if count == 0:
+        return 0, "No financial media coverage in the last 14 days"
+    titles = [str(r.get("title") or "").strip() for r in results[:3] if r.get("title")]
+    preview = "; ".join(titles) if titles else f"{count} article(s)"
+    return count, f"14d Massive news hits={count}. {preview}"
+
+
+def fetch_news_yfinance(ticker: str, days: int = 14) -> tuple[int, str]:
+    """Fallback headline count via yfinance."""
+    try:
+        import yfinance as yf
+    except ImportError:
+        return 0, "yfinance unavailable for news fallback"
+
+    try:
+        items = yf.Ticker(ticker).news or []
+    except Exception as exc:  # noqa: BLE001
+        return 0, f"yfinance news error: {exc}"
+
+    cutoff = datetime.now(tz=timezone.utc).timestamp() - days * 86400
+    kept: list[str] = []
+    for item in items:
+        content = item.get("content") if isinstance(item.get("content"), dict) else None
+        title = ""
+        ts = 0.0
+        if content:
+            title = str(content.get("title") or "").strip()
+            pub = content.get("pubDate") or content.get("displayTime") or ""
+            # pubDate often ISO; ignore parse failures and keep recent-ish list order.
+            try:
+                if pub:
+                    ts = datetime.fromisoformat(str(pub).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                ts = 0.0
+        else:
+            title = str(item.get("title") or "").strip()
+            ts = float(item.get("providerPublishTime") or 0)
+        if not title:
+            continue
+        if ts and ts < cutoff:
+            continue
+        kept.append(title)
+
+    count = len(kept)
+    if count == 0:
+        return 0, "No yfinance headlines in the last 14 days"
+    preview = "; ".join(kept[:3])
+    return count, f"14d yfinance news hits={count}. {preview}"
+
+
+def fetch_news_coverage(ticker: str, massive_key: str | None) -> dict[str, Any]:
+    """
+    Financial media coverage for pricedInPct.
+    Primary: Massive news. Fallback: yfinance headlines.
+    """
+    if massive_key:
+        count, summary = fetch_news_massive(ticker, massive_key)
+        if count >= 0:
+            return {
+                "news_coverage_score": score_news_coverage(count),
+                "news_count": count,
+                "news_summary": summary,
+                "news_source": "massive",
+            }
+    count, summary = fetch_news_yfinance(ticker)
+    return {
+        "news_coverage_score": score_news_coverage(count),
+        "news_count": count,
+        "news_summary": summary,
+        "news_source": "yfinance",
+    }
 
 
 def compute_market_metrics(bars: list[dict[str, Any]]) -> dict[str, Any]:
@@ -165,6 +463,7 @@ def compute_market_metrics(bars: list[dict[str, Any]]) -> dict[str, Any]:
             "price_sparkline": [],
             "closes": [],
             "volumes": [],
+            "avg_dollar_volume": 0.0,
         }
 
     window = bars[-30:] if len(bars) >= 30 else bars
@@ -173,14 +472,16 @@ def compute_market_metrics(bars: list[dict[str, Any]]) -> dict[str, Any]:
     price_change = ((last_close - first_close) / first_close) if first_close else 0.0
 
     volumes = [b["volume"] for b in window]
+    closes = [b["close"] for b in window]
     avg_30 = sum(volumes) / len(volumes) if volumes else 0.0
     last_7 = volumes[-7:] if len(volumes) >= 7 else volumes
     avg_7 = sum(last_7) / len(last_7) if last_7 else 0.0
     ratio = (avg_7 / avg_30) if avg_30 else 1.0
     # 0.5x → 0, 1.0x → ~33, 2.0x → 100
     volume_surge = clamp((ratio - 0.5) / 1.5 * 100)
+    dollar_vols = [c * v for c, v in zip(closes, volumes)]
+    avg_dollar_volume = sum(dollar_vols) / len(dollar_vols) if dollar_vols else 0.0
 
-    closes = [b["close"] for b in window]
     return {
         "price_change_30d": round(price_change, 6),
         "current_price": round(float(last_close), 4),
@@ -188,7 +489,26 @@ def compute_market_metrics(bars: list[dict[str, Any]]) -> dict[str, Any]:
         "price_sparkline": normalize_series(closes),
         "closes": closes,
         "volumes": volumes,
+        "avg_dollar_volume": avg_dollar_volume,
     }
+
+
+def passes_liquidity_guardrail(market: dict[str, Any]) -> tuple[bool, str]:
+    """Block sub-$0.50 names and illiquid ADV under $300k dollar volume."""
+    price = market.get("current_price")
+    if price is None:
+        return False, "missing price"
+    try:
+        price_f = float(price)
+    except (TypeError, ValueError):
+        return False, "invalid price"
+    if price_f < MIN_PRICE_USD:
+        return False, f"price ${price_f:.2f} below ${MIN_PRICE_USD:.2f} floor"
+
+    adv = float(market.get("avg_dollar_volume") or 0.0)
+    if adv < MIN_AVG_DOLLAR_VOLUME:
+        return False, f"ADV ${adv:,.0f} below ${MIN_AVG_DOLLAR_VOLUME:,.0f}"
+    return True, "ok"
 
 
 def is_complaint_post(text: str) -> bool:
@@ -198,7 +518,7 @@ def is_complaint_post(text: str) -> bool:
 
 def fetch_insider_activity(ticker: str, massive_key: str | None) -> tuple[bool, str]:
     if not massive_key:
-        return False, "SEC Form 4 insider feed pending"
+        return False, "SEC Form 4 insider feed pending (set MASSIVE_API_KEY)"
 
     end = date.today()
     start = end - timedelta(days=30)
@@ -211,14 +531,9 @@ def fetch_insider_activity(ticker: str, massive_key: str | None) -> tuple[bool, 
         "sort": "transaction_date.desc",
         "apiKey": massive_key,
     }
-    try:
-        with httpx.Client(timeout=30.0) as http:
-            resp = http.get(url, params=params)
-            if resp.status_code >= 400:
-                return False, f"Insider lookup failed ({resp.status_code})"
-            payload = resp.json()
-    except Exception as exc:  # noqa: BLE001
-        return False, f"Insider lookup error: {exc}"
+    payload = _massive_get_json(url, params, label=f"insiders/{ticker}")
+    if payload is None:
+        return False, "Insider lookup unavailable (Massive timeout/5xx)"
 
     results = payload.get("results") or []
     if not results:
@@ -245,52 +560,64 @@ def classify_signal(text: str) -> str:
         return "Sell-Out Signal"
     if re.search(r"switched|dupe|instead of|competitor", lower):
         return "Competitor Switch"
-    if re.search(r"bought|ordered|upgraded|subscription|premium", lower):
+    if re.search(r"bought|ordered|tried|obsessed|worth it|upgraded|recommend|favorite|favo(?:u)?rite", lower):
         return "Purchase Intent"
-    if re.search(r"line|wait|crowded|traffic", lower):
+    if re.search(r"\blines?\b|\bwait(?:ing|ed)?\b|crowded|traffic", lower):
         return "Traffic Signal"
     return "Social Signal"
 
 
-def _posts_from_reddit_listing(children: list[dict[str, Any]], subreddit: str, keyword: str) -> list[dict[str, Any]]:
+def _posts_from_reddit_listing(
+    children: list[dict[str, Any]],
+    keyword: str,
+    default_subreddit: str | None = None,
+) -> list[dict[str, Any]]:
     posts: list[dict[str, Any]] = []
     for child in children:
         data = child.get("data") or child
         title = (data.get("title") or "").strip()
         selftext = (data.get("selftext") or "").strip()
-        quote = title if title else selftext[:280]
+        if selftext.lower() in {"[removed]", "[deleted]"}:
+            selftext = ""
+        selftext = selftext[:500]
+        # Gatekeeper sees full Reddit context: title + selftext[:500].
+        if title and selftext:
+            quote = f"{title}. {selftext}"
+        else:
+            quote = title or selftext
+        quote = re.sub(r"\s+", " ", quote).strip()
         if not quote:
             continue
+        subreddit = (data.get("subreddit") or default_subreddit or "reddit").strip()
         permalink = data.get("permalink") or ""
         url = data.get("url") or ""
         if permalink and not permalink.startswith("http"):
             url = f"https://www.reddit.com{permalink}"
         elif not url and data.get("id"):
             url = f"https://www.reddit.com/comments/{data['id']}"
+        if not url:
+            # Never invent placeholder receipts — skip posts without a real URL.
+            continue
+        full = f"{title}\n{selftext}".strip()
         posts.append(
             {
-                "quote_text": quote[:500],
+                "quote_text": quote[:700],
                 "url": url,
                 "source": f"r/{subreddit}",
                 "score": int(data.get("score") or data.get("ups") or 0),
+                "num_comments": int(data.get("num_comments") or 0),
                 "created_utc": float(data.get("created_utc") or 0),
-                "signal_type": classify_signal(f"{title}\n{selftext}"),
+                "signal_type": classify_signal(full),
                 "keyword": keyword,
-                "body": f"{title}\n{selftext}".lower(),
+                "body": full.lower(),
+                "title": title,
+                "selftext": selftext,
             }
         )
     return posts
 
 
-def reddit_search_official(subreddit: str, keyword: str) -> list[dict[str, Any]]:
-    url = f"https://www.reddit.com/r/{subreddit}/search.json"
-    params = {
-        "q": keyword,
-        "restrict_sr": "1",
-        "t": "month",
-        "sort": "new",
-        "limit": "25",
-    }
+def _reddit_get_json(url: str, params: dict[str, str]) -> dict[str, Any] | None:
     headers = {"User-Agent": USER_AGENT}
     with httpx.Client(timeout=30.0, headers=headers, follow_redirects=True) as http:
         resp = http.get(url, params=params)
@@ -300,16 +627,47 @@ def reddit_search_official(subreddit: str, keyword: str) -> list[dict[str, Any]]
             resp = http.get(url, params=params)
             time.sleep(REDDIT_SLEEP_SEC)
         if resp.status_code >= 400 or "application/json" not in (resp.headers.get("content-type") or ""):
-            return []
-        payload = resp.json()
+            return None
+        return resp.json()
+
+
+def reddit_search_official(subreddit: str, keyword: str) -> list[dict[str, Any]]:
+    url = f"https://www.reddit.com/r/{subreddit}/search.json"
+    params = {
+        "q": keyword,
+        "restrict_sr": "1",
+        "t": "month",
+        "sort": "relevance",
+        "limit": "25",
+    }
+    payload = _reddit_get_json(url, params)
+    if not payload:
+        return []
     children = ((payload.get("data") or {}).get("children")) or []
-    return _posts_from_reddit_listing(children, subreddit, keyword)
+    return _posts_from_reddit_listing(children, keyword, default_subreddit=subreddit)
 
 
-def reddit_search_arctic(subreddit: str, keyword: str) -> list[dict[str, Any]]:
+def reddit_search_general(keyword: str) -> list[dict[str, Any]]:
+    """Site-wide Reddit search so active brands still surface outside curated subs."""
+    url = "https://www.reddit.com/search.json"
+    params = {
+        "q": keyword,
+        "sort": "relevance",
+        "t": "month",
+        "limit": "25",
+        "type": "link",
+    }
+    payload = _reddit_get_json(url, params)
+    if not payload:
+        return []
+    children = ((payload.get("data") or {}).get("children")) or []
+    return _posts_from_reddit_listing(children, keyword)
+
+
+def reddit_search_arctic(subreddit: str, keyword: str, days: int = 30) -> list[dict[str, Any]]:
     """Fallback when Reddit.com blocks datacenter IPs (403)."""
     url = "https://arctic-shift.photon-reddit.com/api/posts/search"
-    after = int((datetime.now(tz=timezone.utc) - timedelta(days=30)).timestamp())
+    after = int((datetime.now(tz=timezone.utc) - timedelta(days=days)).timestamp())
     params = {
         "subreddit": subreddit,
         "query": keyword,
@@ -330,14 +688,587 @@ def reddit_search_arctic(subreddit: str, keyword: str) -> list[dict[str, Any]]:
     rows = payload.get("data") or []
     if not isinstance(rows, list):
         return []
-    return _posts_from_reddit_listing(rows, subreddit, keyword)
+    return _posts_from_reddit_listing(rows, keyword, default_subreddit=subreddit)
 
 
-def reddit_search(subreddit: str, keyword: str) -> list[dict[str, Any]]:
+def reddit_search(subreddit: str, keyword: str, days: int = 30) -> list[dict[str, Any]]:
     posts = reddit_search_official(subreddit, keyword)
-    if posts:
-        return posts
-    return reddit_search_arctic(subreddit, keyword)
+    if not posts:
+        posts = reddit_search_arctic(subreddit, keyword, days=days)
+    return filter_posts_by_age(posts, days=days)
+
+
+def dedupe_posts(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for post in posts:
+        key = (post.get("url") or post.get("quote_text") or "").lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(post)
+    return out
+
+
+def subreddit_from_post(post: dict[str, Any]) -> str:
+    source = (post.get("source") or "").strip()
+    if source.lower().startswith("r/"):
+        return source[2:]
+    return source
+
+
+def is_finance_post(post: dict[str, Any]) -> bool:
+    return subreddit_from_post(post).lower() in FINANCE_SUBREDDIT_SET
+
+
+def filter_posts_by_age(posts: list[dict[str, Any]], days: int) -> list[dict[str, Any]]:
+    cutoff = datetime.now(tz=timezone.utc).timestamp() - days * 86400
+    kept: list[dict[str, Any]] = []
+    for post in posts:
+        created = float(post.get("created_utc") or 0)
+        if created <= 0 or created >= cutoff:
+            kept.append(post)
+    return kept
+
+
+def score_investor_chatter(posts: list[dict[str, Any]]) -> int:
+    """0–100 crowding score from finance-subreddit mention intensity (14d window)."""
+    if not posts:
+        return 0
+    mention_score = 0.0
+    active_subs: set[str] = set()
+    for post in posts:
+        mention_score += 1 + min(post.get("score") or 0, 80) / 12.0 + min(post.get("num_comments") or 0, 60) / 15.0
+        sub = subreddit_from_post(post).lower()
+        if sub:
+            active_subs.add(sub)
+    intensity = clamp(mention_score * 4.0)
+    breadth_bonus = clamp(len(active_subs) / max(len(FINANCE_SUBREDDITS), 1) * 35)
+    volume_bonus = min(20.0, len(posts) * 2.0)
+    return clamp(0.70 * intensity + 0.20 * breadth_bonus + 0.10 * volume_bonus)
+
+
+def fetch_investor_chatter(ticker: str, company: str) -> tuple[int, list[dict[str, Any]], int]:
+    """
+    Separate Reddit pass across WSB / stocks / ValueInvesting / investing.
+    High chatter pushes priced-in; never mixes into Real Consumer Proof quotes.
+    Returns (score, notable receipts, total finance-sub post count).
+    """
+    queries: list[str] = []
+    symbol = (ticker or "").strip().upper()
+    name = (company or "").strip()
+    if symbol:
+        queries.append(symbol)
+        queries.append(f"${symbol}")
+    if name and name.upper() != symbol:
+        # Prefer the distinctive company / brand stem (drop trailing Inc/Corp noise).
+        clean = re.sub(r"\b(inc|corp|corporation|ltd|llc|co)\.?$", "", name, flags=re.I).strip(" ,.")
+        if clean:
+            queries.append(clean)
+    queries = list(dict.fromkeys(q for q in queries if q))
+
+    collected: list[dict[str, Any]] = []
+    for sub in FINANCE_SUBREDDITS:
+        for query in queries[:2]:
+            posts = reddit_search(sub, query, days=INVESTOR_LOOKBACK_DAYS)
+            for post in posts:
+                post = dict(post)
+                post["signal_type"] = "Investor Buzz"
+                post["channel"] = "investor"
+                collected.append(post)
+
+    posts = dedupe_posts(filter_posts_by_age(collected, days=INVESTOR_LOOKBACK_DAYS))
+    score = score_investor_chatter(posts)
+
+    ranked = sorted(
+        posts,
+        key=lambda p: (p.get("score") or 0) + (p.get("num_comments") or 0),
+        reverse=True,
+    )
+    receipts: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for post in ranked:
+        key = (post.get("quote_text") or "").lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        receipts.append(post)
+        if len(receipts) >= 3:
+            break
+    return score, receipts, len(posts)
+
+
+def _platform_label(site: str) -> str:
+    lower = site.lower()
+    if "tiktok" in lower:
+        return "TikTok"
+    if "instagram" in lower:
+        return "Instagram"
+    if "facebook" in lower:
+        return "Facebook"
+    return site
+
+
+def _social_hit_row(
+    *,
+    keyword: str,
+    site: str,
+    link: str,
+    title: str,
+    snippet: str,
+    rank: int,
+) -> dict[str, Any]:
+    label = _platform_label(site)
+    quote = (title or snippet).strip()
+    return {
+        "quote_text": quote[:500],
+        "url": link,
+        "source": label,
+        "score": max(0, 20 - rank),
+        "num_comments": 0,
+        "created_utc": datetime.now(tz=timezone.utc).timestamp(),
+        "signal_type": "Social Video",
+        "keyword": keyword,
+        "body": f"{title}\n{snippet}".lower(),
+        "channel": "social_video",
+    }
+
+
+def fetch_serpapi_site_hits(
+    keyword: str,
+    site: str,
+    api_key: str,
+) -> list[dict[str, Any]]:
+    """Google site: search via SerpApi for the past week (tbs=qdr:w)."""
+    params = {
+        "engine": "google",
+        "q": f'site:{site} "{keyword}"',
+        "tbs": "qdr:w",
+        "num": "10",
+        "api_key": api_key,
+    }
+    try:
+        with httpx.Client(timeout=30.0) as http:
+            resp = http.get(SERPAPI_BASE, params=params)
+            time.sleep(0.6)
+            if resp.status_code >= 400:
+                print(f"  SerpApi {site} lookup failed ({resp.status_code})")
+                return []
+            payload = resp.json()
+    except Exception as exc:  # noqa: BLE001
+        print(f"  SerpApi {site} error: {exc}")
+        return []
+
+    organic = payload.get("organic_results") or []
+    hits: list[dict[str, Any]] = []
+    for row in organic:
+        link = (row.get("link") or "").strip()
+        title = (row.get("title") or "").strip()
+        snippet = (row.get("snippet") or "").strip()
+        if not link or not (title or snippet):
+            continue
+        hits.append(
+            _social_hit_row(
+                keyword=keyword,
+                site=site,
+                link=link,
+                title=title,
+                snippet=snippet,
+                rank=int(row.get("position") or len(hits) + 1),
+            )
+        )
+    return hits
+
+
+def _get_ddgs_client() -> Any | None:
+    """Prefer the renamed `ddgs` package; fall back to duckduckgo_search."""
+    try:
+        from ddgs import DDGS  # type: ignore
+
+        return DDGS()
+    except ImportError:
+        pass
+    try:
+        from duckduckgo_search import DDGS  # type: ignore
+
+        return DDGS()
+    except ImportError:
+        print(
+            "  ddgs/duckduckgo-search not installed — social video discovery "
+            "needs SERPAPI_KEY or `pip install ddgs`"
+        )
+        return None
+
+
+def fetch_ddgs_site_hits(keyword: str, site: str) -> list[dict[str, Any]]:
+    """Weekly site: search via DuckDuckGo (timelimit=w) with polite rate-limiting."""
+    client = _get_ddgs_client()
+    if client is None:
+        return []
+    query = f'site:{site} "{keyword}"'
+    hits: list[dict[str, Any]] = []
+    try:
+        rows = list(client.text(query, timelimit="w", max_results=10) or [])
+        time.sleep(DDGS_SLEEP_SEC)
+    except Exception as exc:  # noqa: BLE001
+        print(f"  DDGS {site} error: {exc}")
+        time.sleep(DDGS_SLEEP_SEC)
+        return []
+
+    for idx, row in enumerate(rows, start=1):
+        link = (row.get("href") or row.get("link") or "").strip()
+        title = (row.get("title") or "").strip()
+        snippet = (row.get("body") or row.get("snippet") or "").strip()
+        if not link or not (title or snippet):
+            continue
+        hits.append(
+            _social_hit_row(
+                keyword=keyword,
+                site=site,
+                link=link,
+                title=title,
+                snippet=snippet,
+                rank=idx,
+            )
+        )
+    return hits
+
+
+def fetch_social_video_signals(
+    keywords: list[str],
+    serpapi_key: str | None,
+) -> tuple[int, list[dict[str, Any]], dict[str, int]]:
+    """
+    TikTok + Instagram + Facebook weekly hit velocity.
+    Prefer SerpApi Google site search; otherwise DuckDuckGo weekly fallback.
+    Returns (score 0–100, top public post receipts, platform counts).
+    """
+    empty_counts = {"tiktok": 0, "instagram": 0, "facebook": 0}
+    primary = next((k for k in keywords if k and str(k).strip()), None)
+    if not primary:
+        return 0, [], empty_counts
+
+    by_platform: dict[str, list[dict[str, Any]]] = {
+        "TikTok": [],
+        "Instagram": [],
+        "Facebook": [],
+    }
+    provider = "serpapi" if serpapi_key else "ddgs"
+    for site, label in SOCIAL_PLATFORMS:
+        if serpapi_key:
+            hits = fetch_serpapi_site_hits(primary, site, serpapi_key)
+        else:
+            hits = fetch_ddgs_site_hits(primary, site)
+        by_platform[label] = hits
+
+    counts = {
+        "tiktok": len(by_platform["TikTok"]),
+        "instagram": len(by_platform["Instagram"]),
+        "facebook": len(by_platform["Facebook"]),
+    }
+    all_hits = dedupe_posts(
+        by_platform["TikTok"] + by_platform["Instagram"] + by_platform["Facebook"]
+    )
+    hit_count = len(all_hits)
+    presence_bonus = (
+        (8 if counts["tiktok"] else 0)
+        + (8 if counts["instagram"] else 0)
+        + (6 if counts["facebook"] else 0)
+    )
+    score = clamp(hit_count * 10 + presence_bonus)
+
+    # Prefer TikTok/Instagram links in receipts; Facebook counts still feed momentum.
+    preferred = dedupe_posts(by_platform["TikTok"] + by_platform["Instagram"])
+    ranked = sorted(preferred or all_hits, key=lambda p: p.get("score") or 0, reverse=True)
+    receipts = ranked[:4]
+    if hit_count:
+        print(
+            f"  social video via {provider}: "
+            f"tt={counts['tiktok']} ig={counts['instagram']} fb={counts['facebook']}"
+        )
+    return score, receipts, counts
+
+
+def score_buying_intent(posts: list[dict[str, Any]]) -> tuple[int, int]:
+    """
+    Buying Intent (demand_conviction): engagement-weighted intent language.
+    Active brands with real posts typically land ~30–90 rather than 0.
+    """
+    weights = [intent_engagement_weight(p) for p in posts]
+    intent_hits = sum(1 for w in weights if w > 0)
+    total_weight = sum(weights)
+    if intent_hits == 0 or total_weight <= 0:
+        return 0, 0
+
+    # Base from cumulative engagement + hit count; calibrated for ~25 posts/month.
+    engagement_score = min(70.0, total_weight * 3.2)
+    hit_bonus = min(25.0, intent_hits * 3.5)
+    coverage = min(15.0, (intent_hits / max(len(posts), 1)) * 40.0)
+    return clamp(engagement_score + hit_bonus + coverage), intent_hits
+
+
+# ── Receipt Gatekeeper ───────────────────────────────────────────────────────
+
+
+def consumer_platform_label(post: dict[str, Any]) -> str:
+    source = (post.get("source") or "").strip()
+    if source in {"TikTok", "Instagram", "Facebook"}:
+        return source
+    if source.lower().startswith("r/"):
+        return "Reddit"
+    channel = (post.get("channel") or "").lower()
+    if channel == "social_video":
+        return source or "TikTok"
+    return "Reddit"
+
+
+def _clip_receipt_quote(text: str) -> str:
+    cleaned = re.sub(r"\s+", " ", (text or "").strip().strip("\"'"))
+    if len(cleaned) <= RECEIPT_MAX_CHARS:
+        return cleaned
+    cut = cleaned[: RECEIPT_MAX_CHARS - 1].rsplit(" ", 1)[0]
+    return (cut or cleaned[: RECEIPT_MAX_CHARS - 1]).rstrip(",;:- ") + "…"
+
+
+def heuristic_reject_reason(post: dict[str, Any], keywords: list[str]) -> str | None:
+    """Loose non-LLM reject: only drop missing quotes and explicit CS complaints."""
+    del keywords  # kept for call-site compatibility
+    quote = (post.get("quote_text") or "").strip()
+    body = (post.get("body") or quote).strip()
+    blob = f"{quote}\n{body}".lower()
+    if not quote or not post.get("url"):
+        return "missing quote/url"
+    if any(re.search(pat, blob) for pat in HEURISTIC_COMPLAINT_PATTERNS):
+        return "explicit customer-service complaint"
+    return None
+
+
+def heuristic_gatekeeper(
+    posts: list[dict[str, Any]],
+    company: str,
+    keywords: list[str],
+) -> list[dict[str, Any]]:
+    """Loose non-LLM fallback: keep >=30-char consumer quotes that aren't CS complaints."""
+    del company  # kept for call-site compatibility
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for post in posts:
+        if post.get("signal_type") == "Investor Buzz" or is_finance_post(post):
+            continue
+        reason = heuristic_reject_reason(post, keywords)
+        if reason:
+            continue
+        raw = (post.get("quote_text") or "").strip()
+        # Prefer title + selftext context already assembled for Reddit.
+        if len(raw) < RECEIPT_HEURISTIC_MIN_CHARS:
+            body = re.sub(r"\s+", " ", (post.get("body") or "").strip())
+            if body and body.lower() not in raw.lower():
+                raw = f"{raw}. {body}".strip(" .")
+        quote = _clip_receipt_quote(raw)
+        if len(quote) < RECEIPT_HEURISTIC_MIN_CHARS:
+            continue
+        length_score = 1.0 if RECEIPT_MIN_CHARS <= len(quote) <= RECEIPT_MAX_CHARS else 0.55
+        intent_score = 1.5 if has_intent((post.get("body") or quote).lower()) else 0.5
+        engagement = min(post.get("score") or 0, 100) / 40.0 + min(post.get("num_comments") or 0, 50) / 25.0
+        platform = consumer_platform_label(post)
+        platform_bonus = 0.3 if platform in {"TikTok", "Instagram"} else 0.0
+        total = length_score + intent_score + engagement + platform_bonus
+        enriched = dict(post)
+        enriched["quote_text"] = quote
+        if platform in {"TikTok", "Instagram", "Facebook"}:
+            enriched["source"] = platform
+        elif not str(enriched.get("source") or "").startswith("r/"):
+            enriched["source"] = "Reddit"
+        enriched["gatekeeper"] = "heuristic"
+        scored.append((total, enriched))
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for _, post in scored:
+        key = (post.get("quote_text") or "").lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        if len(post.get("quote_text") or "") < RECEIPT_HEURISTIC_MIN_CHARS:
+            continue
+        out.append(post)
+        if len(out) >= 3:
+            break
+    return out
+
+
+def _parse_gatekeeper_json(raw: str) -> list[dict[str, Any]]:
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}|\[.*\]", text, flags=re.S)
+        if not match:
+            return []
+        try:
+            payload = json.loads(match.group(0))
+        except json.JSONDecodeError:
+            return []
+    if isinstance(payload, dict):
+        payload = payload.get("receipts") or payload.get("quotes") or []
+    if not isinstance(payload, list):
+        return []
+    cleaned: list[dict[str, Any]] = []
+    for row in payload:
+        if not isinstance(row, dict):
+            continue
+        quote = _clip_receipt_quote(str(row.get("quote") or row.get("quote_text") or ""))
+        platform = str(row.get("platform") or row.get("source") or "Reddit").strip()
+        url = str(row.get("url") or "").strip()
+        if not quote or not url:
+            continue
+        if len(quote) < RECEIPT_HEURISTIC_MIN_CHARS:
+            continue
+        cleaned.append(
+            {
+                "quote_text": quote,
+                "source": platform if platform in {"Reddit", "TikTok", "Instagram", "Facebook"} else "Reddit",
+                "url": url,
+                "signal_type": str(row.get("signal_type") or "Purchase Intent"),
+                "score": int(row.get("score") or 0),
+                "num_comments": 0,
+                "created_utc": datetime.now(tz=timezone.utc).timestamp(),
+                "body": quote.lower(),
+                "gatekeeper": "llm",
+            }
+        )
+    return cleaned[:3]
+
+
+def llm_receipt_gatekeeper(
+    posts: list[dict[str, Any]],
+    *,
+    company: str,
+    ticker: str,
+    keywords: list[str],
+    openai_key: str | None,
+    anthropic_key: str | None,
+) -> list[dict[str, Any]] | None:
+    """
+    Ask gpt-4o-mini or claude-3-5-haiku for the top 3 crisp consumer receipts.
+    Returns None when no API key / request fails so caller can heuristic-fallback.
+    """
+    if not openai_key and not anthropic_key:
+        return None
+
+    candidates = []
+    for post in posts[:18]:
+        if post.get("signal_type") == "Investor Buzz" or is_finance_post(post):
+            continue
+        candidates.append(
+            {
+                "platform": consumer_platform_label(post),
+                "source": post.get("source"),
+                "quote": (post.get("quote_text") or "")[:280],
+                "body": (post.get("body") or "")[:280],
+                "url": post.get("url"),
+                "score": post.get("score") or 0,
+            }
+        )
+    if not candidates:
+        return []
+
+    system = (
+        "You are Undercurrent's Receipt Gatekeeper. Select the strongest REAL consumer-demand "
+        "proof quotes across Reddit/TikTok/Instagram/Facebook. Reject vague titles without "
+        "context (e.g. 'Dutch Bros Crazy'), customer-service/defect complaints, generic sizing "
+        "questions, and spam/giveaway hashtags. Return JSON only."
+    )
+    user = {
+        "ticker": ticker,
+        "company": company,
+        "keywords": keywords[:6],
+        "instructions": (
+            "Return up to 3 receipts as JSON: "
+            '{"receipts":[{"quote":"...","platform":"Reddit|TikTok|Instagram|Facebook",'
+            '"url":"https://...","signal_type":"Purchase Intent|Sell-Out Signal|Traffic Signal"}]} '
+            "Each quote must be a crisp self-contained 1–2 sentence consumer proof "
+            f"({RECEIPT_MIN_CHARS}-{RECEIPT_MAX_CHARS} chars) naming the product, sell-out, or buying behavior. "
+            "Use only provided candidate URLs. Do not invent links."
+        ),
+        "candidates": candidates,
+    }
+
+    try:
+        if openai_key:
+            with httpx.Client(timeout=45.0) as http:
+                resp = http.post(
+                    "https://api.openai.com/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {openai_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": "gpt-4o-mini",
+                        "temperature": 0.2,
+                        "response_format": {"type": "json_object"},
+                        "messages": [
+                            {"role": "system", "content": system},
+                            {"role": "user", "content": json.dumps(user)},
+                        ],
+                    },
+                )
+                resp.raise_for_status()
+                content = (((resp.json().get("choices") or [{}])[0].get("message") or {}).get("content")) or ""
+                return _parse_gatekeeper_json(content)
+
+        with httpx.Client(timeout=45.0) as http:
+            resp = http.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={
+                    "x-api-key": anthropic_key or "",
+                    "anthropic-version": "2023-06-01",
+                    "content-type": "application/json",
+                },
+                json={
+                    "model": "claude-3-5-haiku-latest",
+                    "max_tokens": 900,
+                    "temperature": 0.2,
+                    "system": system,
+                    "messages": [{"role": "user", "content": json.dumps(user)}],
+                },
+            )
+            resp.raise_for_status()
+            blocks = resp.json().get("content") or []
+            content = "".join(block.get("text", "") for block in blocks if isinstance(block, dict))
+            return _parse_gatekeeper_json(content)
+    except Exception as exc:  # noqa: BLE001
+        print(f"  receipt gatekeeper LLM failed ({exc}); using heuristic fallback")
+        return None
+
+
+def apply_receipt_gatekeeper(
+    posts: list[dict[str, Any]],
+    *,
+    company: str,
+    ticker: str,
+    keywords: list[str],
+    openai_key: str | None,
+    anthropic_key: str | None,
+) -> list[dict[str, Any]]:
+    """Unified cross-platform quality filter before writing receipts."""
+    llm_out = llm_receipt_gatekeeper(
+        posts,
+        company=company,
+        ticker=ticker,
+        keywords=keywords,
+        openai_key=openai_key,
+        anthropic_key=anthropic_key,
+    )
+    if llm_out is not None:
+        print(f"  gatekeeper(llm): kept {len(llm_out)} receipt(s)")
+        return llm_out
+    heuristic = heuristic_gatekeeper(posts, company, keywords)
+    print(f"  gatekeeper(heuristic): kept {len(heuristic)} receipt(s)")
+    return heuristic
 
 
 def fetch_google_trends(keywords: list[str]) -> list[float]:
@@ -371,78 +1302,127 @@ def fetch_google_trends(keywords: list[str]) -> list[float]:
 
 def compute_social_metrics(
     ticker_row: dict[str, Any],
+    serpapi_key: str | None = None,
+    openai_key: str | None = None,
+    anthropic_key: str | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    ticker = str(ticker_row.get("ticker") or "")
+    company = str(ticker_row.get("company") or "")
     keywords = list(ticker_row.get("keywords") or [])[:3]
-    subreddits = list(ticker_row.get("subreddits") or [])[:2]
-    all_posts: list[dict[str, Any]] = []
+    subreddits = [s for s in (ticker_row.get("subreddits") or [])[:2] if s.lower() not in FINANCE_SUBREDDIT_SET]
+    collected: list[dict[str, Any]] = []
     active_subs: set[str] = set()
-    intent_hits = 0
     mention_score = 0.0
 
+    # 1) Subreddit-scoped searches (curated consumer communities).
     for sub in subreddits:
         for keyword in keywords:
             posts = reddit_search(sub, keyword)
             if posts:
                 active_subs.add(sub)
-            for post in posts:
-                all_posts.append(post)
-                mention_score += 1 + min(post["score"], 50) / 10.0
-                if any(re.search(pat, post["body"]) for pat in HIGH_INTENT_PATTERNS):
-                    intent_hits += 1
+            collected.extend(posts)
+
+    # 2) General Reddit search — catches demand outside curated subs.
+    for keyword in keywords:
+        collected.extend(reddit_search_general(keyword))
+
+    # Strip finance-sub leaks from consumer buying buzz (handled in crowding pass).
+    all_posts = [p for p in dedupe_posts(collected) if not is_finance_post(p)]
+    for post in all_posts:
+        mention_score += 1 + min(post["score"], 50) / 10.0 + min(post.get("num_comments") or 0, 40) / 20.0
+        sub = subreddit_from_post(post)
+        if sub and sub in subreddits:
+            active_subs.add(sub)
+
+    # 3) Investor crowding pass (WSB / stocks / ValueInvesting / investing).
+    investor_chatter_score, investor_receipts, investor_post_count = fetch_investor_chatter(
+        ticker, company
+    )
+
+    # 4) TikTok + Instagram + Facebook weekly velocity (SerpApi or DDGS fallback).
+    social_video_score, social_video_receipts, platform_counts = fetch_social_video_signals(
+        keywords, serpapi_key
+    )
 
     trends = fetch_google_trends(keywords)
     trend_avg = sum(trends) / len(trends) if trends else 0.0
 
-    # Social velocity: blend Reddit mention intensity + Trends interest.
-    reddit_component = clamp(mention_score * 4)
+    # Social velocity / buyingBuzz input: consumer Reddit + Trends + social video.
+    # Investor chatter is intentionally excluded — it feeds pricedInPct instead.
+    reddit_component = clamp(mention_score * 3.2)
     trends_component = clamp(trend_avg)
-    social_velocity = clamp(0.65 * reddit_component + 0.35 * trends_component)
+    if social_video_score > 0:
+        social_velocity = clamp(
+            0.50 * reddit_component + 0.25 * trends_component + 0.25 * social_video_score
+        )
+    else:
+        social_velocity = clamp(0.65 * reddit_component + 0.35 * trends_component)
 
     breadth = clamp(
-        (len(active_subs) / max(len(subreddits), 1)) * 55
-        + (1 if trends else 0) * 25
-        + min(len(all_posts), 20) * 1.0
+        (len(active_subs) / max(len(subreddits), 1)) * 40
+        + (1 if trends else 0) * 15
+        + (1 if social_video_score > 0 else 0) * 15
+        + min(len(all_posts), 25) * 1.2
     )
 
-    intent_ratio = intent_hits / max(len(all_posts), 1)
-    demand_conviction = clamp(intent_ratio * 70 + min(intent_hits, 12) * 2.5 + (15 if intent_hits else 0))
+    demand_conviction, intent_hits = score_buying_intent(all_posts)
 
-    # Top receipts: exclude complaint/support posts; prefer high-intent, then score.
-    proof_posts = [p for p in all_posts if not is_complaint_post(p["quote_text"]) and not is_complaint_post(p["body"])]
-    ranked = sorted(
-        proof_posts,
-        key=lambda p: (
-            1 if any(re.search(pat, p["body"]) for pat in HIGH_INTENT_PATTERNS) else 0,
-            p["score"],
-            p["created_utc"],
-        ),
-        reverse=True,
+    # Cross-platform Receipt Gatekeeper (Reddit + TikTok/IG/FB). Investor buzz stays separate.
+    consumer_pool = [
+        p
+        for p in (all_posts + social_video_receipts)
+        if p.get("quote_text") and p.get("url") and not is_finance_post(p) and p.get("signal_type") != "Investor Buzz"
+    ]
+    gated_receipts = apply_receipt_gatekeeper(
+        consumer_pool,
+        company=company,
+        ticker=ticker,
+        keywords=list(ticker_row.get("keywords") or [])[:6] or keywords,
+        openai_key=openai_key,
+        anthropic_key=anthropic_key,
     )
-    deduped: list[dict[str, Any]] = []
-    seen_quotes: set[str] = set()
-    for post in ranked:
-        key = post["quote_text"].lower()
-        if key in seen_quotes:
+
+    # Persist gated consumer proof + tagged investor receipts (UI filters Investor Buzz out).
+    mixed_receipts = gated_receipts + investor_receipts
+    final_receipts: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for post in mixed_receipts:
+        url_key = (post.get("url") or post.get("quote_text") or "").lower()
+        if not url_key or url_key in seen_urls:
             continue
-        seen_quotes.add(key)
-        deduped.append(post)
-        if len(deduped) >= 4:
-            break
+        seen_urls.add(url_key)
+        final_receipts.append(post)
 
     social_spark = normalize_series(trends) if trends else normalize_series(
         [float(p["score"]) for p in sorted(all_posts, key=lambda p: p["created_utc"])][-30:]
     )
+
+    social_sources = {
+        "reddit": len(all_posts),
+        "tiktok": int(platform_counts.get("tiktok") or 0),
+        "instagram": int(platform_counts.get("instagram") or 0),
+        "facebook": int(platform_counts.get("facebook") or 0),
+        "investor_subs": investor_post_count,
+        "trends": 1 if trends else 0,
+    }
+
+    raw_demand = (social_velocity + demand_conviction) / 2.0
 
     return (
         {
             "social_velocity": social_velocity,
             "breadth": breadth,
             "demand_conviction": demand_conviction,
+            "investor_chatter_score": investor_chatter_score,
+            "social_video_score": social_video_score,
+            "social_sources": social_sources,
+            "raw_demand_strength": raw_demand,
             "social_sparkline": social_spark,
             "reddit_posts": len(all_posts),
+            "investor_posts": investor_post_count,
             "intent_hits": intent_hits,
         },
-        deduped,
+        final_receipts,
     )
 
 
@@ -452,16 +1432,32 @@ def compute_parity_and_alpha(
     demand_conviction: int,
     breadth: int,
     materiality_score: int,
+    investor_chatter_score: int = 0,
+    news_coverage_score: int = 0,
 ) -> tuple[int, int]:
+    """
+    Parity (priced-in pressure) rises with price run-up, finance-sub crowding,
+    and financial media coverage. High niche consumer buzz + silent WSB/news
+    keeps parity lower (Unpriced Buzz).
+    """
     runup_score = clamp(abs(price_change_30d) * 200)  # 50% move → 100
-    parity = clamp(0.55 * runup_score + 0.25 * (100 - social_velocity) + 0.20 * (100 - demand_conviction))
+    parity = clamp(
+        0.32 * runup_score
+        + 0.28 * investor_chatter_score
+        + 0.20 * news_coverage_score
+        + 0.12 * (100 - social_velocity)
+        + 0.08 * (100 - demand_conviction)
+    )
     unpriced = 100 - runup_score
+    # Alpha prefers consumer demand that finance subs / media have not crowded yet.
     alpha = clamp(
-        0.30 * social_velocity
-        + 0.25 * demand_conviction
-        + 0.20 * unpriced
-        + 0.15 * breadth
+        0.26 * social_velocity
+        + 0.22 * demand_conviction
+        + 0.16 * unpriced
+        + 0.12 * breadth
         + 0.10 * materiality_score
+        + 0.08 * (100 - investor_chatter_score)
+        + 0.06 * (100 - news_coverage_score)
     )
     return parity, alpha
 
@@ -470,28 +1466,57 @@ def compute_parity_and_alpha(
 
 
 def upsert_daily_signal(client: Client, row: dict[str, Any]) -> None:
-    global _HAS_CURRENT_PRICE_COLUMN
+    global _HAS_CURRENT_PRICE_COLUMN, _HAS_INVESTOR_CHATTER_COLUMN, _HAS_SOCIAL_SOURCES_COLUMN
     payload = dict(row)
     if _HAS_CURRENT_PRICE_COLUMN is False:
         payload.pop("current_price", None)
+    if _HAS_INVESTOR_CHATTER_COLUMN is False:
+        payload.pop("investor_chatter_score", None)
+    if _HAS_SOCIAL_SOURCES_COLUMN is False:
+        payload.pop("social_sources", None)
 
-    try:
-        client.table("daily_signals").upsert(payload, on_conflict="signal_date,ticker").execute()
-        if "current_price" in payload:
-            _HAS_CURRENT_PRICE_COLUMN = True
-        return
-    except APIError as exc:
-        message = str(exc).lower()
-        if "current_price" in payload and ("current_price" in message or "pgrst204" in message or "schema cache" in message):
-            print(
-                "  note: daily_signals.current_price column missing — storing price in sparkline_data only. "
-                "Run: ALTER TABLE daily_signals ADD COLUMN IF NOT EXISTS current_price numeric;"
-            )
-            _HAS_CURRENT_PRICE_COLUMN = False
-            payload.pop("current_price", None)
+    optional_notes = {
+        "current_price": (
+            "daily_signals.current_price column missing — storing price in sparkline_data only. "
+            "Run: ALTER TABLE daily_signals ADD COLUMN IF NOT EXISTS current_price numeric;"
+        ),
+        "investor_chatter_score": (
+            "daily_signals.investor_chatter_score column missing — storing in sparkline_data only. "
+            "Run scripts/migrate_social_v2.sql"
+        ),
+        "social_sources": (
+            "daily_signals.social_sources column missing — storing in sparkline_data only. "
+            "Run scripts/migrate_social_v2.sql"
+        ),
+    }
+
+    for _ in range(4):
+        try:
             client.table("daily_signals").upsert(payload, on_conflict="signal_date,ticker").execute()
+            if "current_price" in payload:
+                _HAS_CURRENT_PRICE_COLUMN = True
+            if "investor_chatter_score" in payload:
+                _HAS_INVESTOR_CHATTER_COLUMN = True
+            if "social_sources" in payload:
+                _HAS_SOCIAL_SOURCES_COLUMN = True
             return
-        raise
+        except APIError as exc:
+            message = str(exc).lower()
+            # Prefer an exact column mention; otherwise strip one optional field at a time.
+            candidate = next((col for col in optional_notes if col in payload and col in message), None)
+            if candidate is None and ("pgrst204" in message or "schema cache" in message):
+                candidate = next((col for col in optional_notes if col in payload), None)
+            if not candidate:
+                raise
+            print(f"  note: {optional_notes[candidate]}")
+            if candidate == "current_price":
+                _HAS_CURRENT_PRICE_COLUMN = False
+            elif candidate == "investor_chatter_score":
+                _HAS_INVESTOR_CHATTER_COLUMN = False
+            elif candidate == "social_sources":
+                _HAS_SOCIAL_SOURCES_COLUMN = False
+            payload.pop(candidate, None)
+    raise SystemExit("Failed to upsert daily_signals after stripping optional columns")
 
 
 def replace_receipts(client: Client, signal_date: str, ticker: str, receipts: list[dict[str, Any]]) -> None:
@@ -512,16 +1537,20 @@ def replace_receipts(client: Client, signal_date: str, ticker: str, receipts: li
     client.table("receipts").insert(payload).execute()
 
 
-def process_ticker(
-    client: Client,
+def gather_ticker(
     ticker_row: dict[str, Any],
     massive_key: str | None,
     signal_date: str,
-) -> dict[str, Any]:
+    serpapi_key: str | None = None,
+    prefetched_bars: list[dict[str, Any]] | None = None,
+    openai_key: str | None = None,
+    anthropic_key: str | None = None,
+) -> dict[str, Any] | None:
+    """Collect market + social metrics without writing (pass 1). Returns None if skipped."""
     ticker = ticker_row["ticker"]
     print(f"\n→ {ticker}")
 
-    bars, source = fetch_bars(ticker, massive_key)
+    bars, source = fetch_bars(ticker, massive_key, prefetched=prefetched_bars)
     market = compute_market_metrics(bars)
     price_label = f"${market['current_price']:.2f}" if market.get("current_price") is not None else "n/a"
     print(
@@ -529,26 +1558,119 @@ def process_ticker(
         f"vol_surge={market['volume_surge']}, bars={len(bars)}"
     )
 
+    ok, reason = passes_liquidity_guardrail(market)
+    if not ok:
+        print(f"  skip {ticker}: liquidity guardrail — {reason}")
+        return None
+
     has_insider_buy, insider_summary = fetch_insider_activity(ticker, massive_key)
-    social, receipts = compute_social_metrics(ticker_row)
+    news = fetch_news_coverage(ticker, massive_key)
     print(
-        f"  social: velocity={social['social_velocity']}, conviction={social['demand_conviction']}, "
-        f"breadth={social['breadth']}, posts={social['reddit_posts']}, receipts={len(receipts)}"
+        f"  news via {news['news_source']}: score={news['news_coverage_score']}, "
+        f"hits={news['news_count']}"
+    )
+    social, receipts = compute_social_metrics(
+        ticker_row,
+        serpapi_key=serpapi_key,
+        openai_key=openai_key,
+        anthropic_key=anthropic_key,
+    )
+    social["news_coverage_score"] = int(news["news_coverage_score"])
+    social["news_count"] = int(news["news_count"])
+    social["news_summary"] = news["news_summary"]
+    sources = social.get("social_sources") or {}
+    print(
+        f"  social(raw): velocity={social['social_velocity']}, intent={social['demand_conviction']}, "
+        f"investor={social['investor_chatter_score']}, social_video={social['social_video_score']}, "
+        f"demand={social['raw_demand_strength']:.1f}, breadth={social['breadth']}, "
+        f"sources={sources}, intent_hits={social['intent_hits']}, receipts={len(receipts)}"
     )
 
+    return {
+        "ticker_row": ticker_row,
+        "signal_date": signal_date,
+        "market": market,
+        "social": social,
+        "receipts": receipts,
+        "has_insider_buy": has_insider_buy,
+        "insider_summary": insider_summary,
+        "news": news,
+    }
+
+
+def apply_cohort_normalization(gathered: list[dict[str, Any]]) -> None:
+    """
+    Percentile-normalize Consumer Demand Strength across the batch into ~10–96.
+    Buying Interest (demand_conviction) keeps its absolute engagement score so
+    mid-tier intent can land near 40–60. Percentile-remapping intent while
+    forcing true zeros to stay 0 created a bimodal chart (0 vs ~70–92).
+    Velocity absorbs the residual so (velocity + conviction) / 2 tracks the
+    cohort demand target.
+    """
+    if not gathered:
+        return
+
+    raw_demands = [float(item["social"]["raw_demand_strength"]) for item in gathered]
+    scaled_demands = percentile_scale(raw_demands, low=10.0, high=96.0)
+
+    for item, target_demand in zip(gathered, scaled_demands):
+        social = item["social"]
+        # Keep absolute Buying Interest from score_buying_intent (0 stays 0).
+        intent_out = clamp(float(social["demand_conviction"]))
+        # Solve (velocity + conviction) / 2 ≈ target_demand
+        velocity_out = clamp(2 * target_demand - intent_out)
+        social["demand_conviction"] = intent_out
+        social["social_velocity"] = velocity_out
+        social["demand_strength"] = clamp((velocity_out + intent_out) / 2)
+        print(
+            f"  normalize {item['ticker_row']['ticker']}: "
+            f"demand {social['raw_demand_strength']:.1f}→{social['demand_strength']}, "
+            f"intent(abs)→{intent_out}, velocity→{velocity_out}"
+        )
+
+
+def persist_ticker(client: Client, item: dict[str, Any]) -> dict[str, Any]:
+    ticker_row = item["ticker_row"]
+    ticker = ticker_row["ticker"]
+    market = item["market"]
+    social = item["social"]
+    receipts = item["receipts"]
+    signal_date = item["signal_date"]
+
+    investor_chatter = int(social.get("investor_chatter_score") or 0)
+    news_coverage = int(social.get("news_coverage_score") or 0)
     parity, alpha = compute_parity_and_alpha(
         market["price_change_30d"],
         social["social_velocity"],
         social["demand_conviction"],
         social["breadth"],
         int(ticker_row.get("materiality_score") or 50),
+        investor_chatter_score=investor_chatter,
+        news_coverage_score=news_coverage,
     )
 
     current_price = market.get("current_price")
+    social_sources = social.get("social_sources") or {
+        "reddit": int(social.get("reddit_posts") or 0),
+        "tiktok": 0,
+        "instagram": 0,
+        "facebook": 0,
+        "investor_subs": int(social.get("investor_posts") or 0),
+        "trends": 0,
+    }
+    updated_at = datetime.now(tz=timezone.utc).isoformat()
     sparkline = {
         "price": market["price_sparkline"],
         "social_velocity": social["social_sparkline"],
         "current_price": current_price,
+        "demand_strength": social.get("demand_strength"),
+        "investor_chatter_score": investor_chatter,
+        "news_coverage_score": news_coverage,
+        "news_count": int(social.get("news_count") or 0),
+        "news_summary": social.get("news_summary"),
+        "social_video_score": int(social.get("social_video_score") or 0),
+        "social_sources": social_sources,
+        "updated_at": updated_at,
     }
 
     signal_row = {
@@ -558,12 +1680,14 @@ def process_ticker(
         "current_price": current_price,
         "social_velocity": social["social_velocity"],
         "demand_conviction": social["demand_conviction"],
+        "investor_chatter_score": investor_chatter,
+        "social_sources": social_sources,
         "breadth": social["breadth"],
         "volume_surge": market["volume_surge"],
         "parity_score": parity,
         "alpha_gap_score": alpha,
-        "has_insider_buy": has_insider_buy,
-        "insider_summary": insider_summary,
+        "has_insider_buy": item["has_insider_buy"],
+        "insider_summary": item["insider_summary"],
         "dark_pool_summary": None,
         "options_summary": None,
         "sparkline_data": sparkline,
@@ -575,8 +1699,133 @@ def process_ticker(
     except APIError as exc:
         raise SystemExit(f"Supabase write failed for {ticker}: {exc}") from exc
 
-    print(f"  upserted daily_signals + {len(receipts)} receipts (alpha={alpha}, parity={parity})")
+    print(
+        f"  upserted {ticker}: demand={social.get('demand_strength')}, "
+        f"intent={social['demand_conviction']}, investor={investor_chatter}, "
+        f"α={alpha}, receipts={len(receipts)}"
+    )
     return signal_row
+
+
+def fetch_existing_signal(client: Client, ticker: str, signal_date: str) -> dict[str, Any] | None:
+    result = (
+        client.table("daily_signals")
+        .select("*")
+        .eq("ticker", ticker)
+        .eq("signal_date", signal_date)
+        .limit(1)
+        .execute()
+    )
+    rows = result.data or []
+    if rows:
+        return rows[0]
+    # Fall back to latest row for this ticker so prices-only can refresh without a full social run.
+    latest = (
+        client.table("daily_signals")
+        .select("*")
+        .eq("ticker", ticker)
+        .order("signal_date", desc=True)
+        .limit(1)
+        .execute()
+    )
+    latest_rows = latest.data or []
+    return latest_rows[0] if latest_rows else None
+
+
+def run_prices_only(
+    client: Client,
+    tickers: list[dict[str, Any]],
+    signal_date: str,
+    massive_key: str | None = None,
+) -> int:
+    """Fast intraday pass: batch prices + recalculate parity / priced-in pressure."""
+    symbols = [str(row["ticker"]).upper() for row in tickers]
+    print(f"Prices-only mode for {len(symbols)} ticker(s) on {signal_date}")
+    bars_by_ticker = batch_fetch_bars_yfinance(symbols, period="1mo")
+    updated_at = datetime.now(tz=timezone.utc).isoformat()
+    written = 0
+    skipped = 0
+
+    for row in tickers:
+        ticker = str(row["ticker"]).upper()
+        bars, _source = fetch_bars(ticker, massive_key, prefetched=bars_by_ticker.get(ticker) or [])
+        market = compute_market_metrics(bars)
+        ok, reason = passes_liquidity_guardrail(market)
+        if not ok:
+            print(f"  skip {ticker}: {reason}")
+            skipped += 1
+            continue
+
+        existing = fetch_existing_signal(client, ticker, signal_date)
+        if not existing:
+            print(f"  skip {ticker}: no prior daily_signals row (run full pipeline first)")
+            skipped += 1
+            continue
+
+        spark = dict(existing.get("sparkline_data") or {})
+        social_velocity = int(existing.get("social_velocity") or 0)
+        demand_conviction = int(existing.get("demand_conviction") or 0)
+        breadth = int(existing.get("breadth") or 0)
+        investor_chatter = existing.get("investor_chatter_score")
+        if investor_chatter is None:
+            investor_chatter = spark.get("investor_chatter_score") or 0
+        investor_chatter = int(investor_chatter or 0)
+        news_coverage = int(spark.get("news_coverage_score") or 0)
+
+        parity, alpha = compute_parity_and_alpha(
+            market["price_change_30d"],
+            social_velocity,
+            demand_conviction,
+            breadth,
+            int(row.get("materiality_score") or 50),
+            investor_chatter_score=investor_chatter,
+            news_coverage_score=news_coverage,
+        )
+
+        spark["price"] = market["price_sparkline"]
+        spark["current_price"] = market.get("current_price")
+        spark["investor_chatter_score"] = investor_chatter
+        spark["news_coverage_score"] = news_coverage
+        spark["updated_at"] = updated_at
+
+        signal_row = {
+            "signal_date": signal_date,
+            "ticker": ticker,
+            "price_change_30d": market["price_change_30d"],
+            "current_price": market.get("current_price"),
+            "social_velocity": social_velocity,
+            "demand_conviction": demand_conviction,
+            "investor_chatter_score": investor_chatter,
+            "social_sources": existing.get("social_sources") or spark.get("social_sources"),
+            "breadth": breadth,
+            "volume_surge": market["volume_surge"],
+            "parity_score": parity,
+            "alpha_gap_score": alpha,
+            "has_insider_buy": existing.get("has_insider_buy"),
+            "insider_summary": existing.get("insider_summary"),
+            "dark_pool_summary": existing.get("dark_pool_summary"),
+            "options_summary": existing.get("options_summary"),
+            "sparkline_data": spark,
+        }
+        # Drop null social_sources so we don't wipe the column with None when missing.
+        if signal_row["social_sources"] is None:
+            signal_row.pop("social_sources", None)
+
+        try:
+            upsert_daily_signal(client, signal_row)
+            written += 1
+            price_label = (
+                f"${market['current_price']:.2f}" if market.get("current_price") is not None else "n/a"
+            )
+            print(
+                f"  updated {ticker}: price={price_label}, Δ30d={market['price_change_30d']:.2%}, "
+                f"parity={parity}"
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"  ERROR {ticker}: {exc}")
+
+    print(f"\nPrices-only done. Updated {written} row(s), skipped {skipped}. updated_at={updated_at}")
+    return 0 if written else 1
 
 
 def parse_args() -> argparse.Namespace:
@@ -588,9 +1837,20 @@ def parse_args() -> argparse.Namespace:
         help="Optional ticker subset (default: test batch of 10)",
     )
     parser.add_argument(
+        "--test",
+        action="store_true",
+        help="Quick 5-ticker multi-platform verification batch",
+    )
+    parser.add_argument(
         "--all",
         action="store_true",
         help="Process every ticker in Supabase tickers table",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=["full", "prices-only"],
+        default="full",
+        help="full = social+receipts; prices-only = batch prices + pricedIn refresh",
     )
     return parser.parse_args()
 
@@ -600,9 +1860,15 @@ def main() -> int:
     env = load_env()
     client = get_client(str(env["SUPABASE_URL"]), str(env["SUPABASE_SECRET_KEY"]))
     massive_key = env["MASSIVE_API_KEY"]
+    serpapi_key = env.get("SERPAPI_KEY")
+    openai_key = env.get("OPENAI_API_KEY")
+    anthropic_key = env.get("ANTHROPIC_API_KEY")
 
     if args.all:
         only = None
+    elif args.test:
+        only = QUICK_TEST_TICKERS
+        print(f"Quick test batch: {', '.join(only)}")
     elif args.tickers:
         only = [t.upper() for t in args.tickers]
     else:
@@ -611,26 +1877,81 @@ def main() -> int:
 
     tickers = fetch_tickers(client, only)
     signal_date = date.today().isoformat()
-    print(f"Processing {len(tickers)} ticker(s) for signal_date={signal_date}")
 
-    results = []
+    if args.mode == "prices-only":
+        return run_prices_only(client, tickers, signal_date, massive_key=massive_key)
+
+    print(f"Processing {len(tickers)} ticker(s) for signal_date={signal_date}")
+    symbols = [str(row["ticker"]).upper() for row in tickers]
+    if massive_key:
+        print("Primary market engine: Massive aggregates (+ yfinance fallback cache)…")
+        # Prefetch yfinance once so Massive 502/timeouts don't serialize slow per-ticker history.
+        bars_by_ticker = batch_fetch_bars_yfinance(symbols, period="1mo")
+    else:
+        print("MASSIVE_API_KEY unset — batch yfinance prices before social pass…")
+        bars_by_ticker = batch_fetch_bars_yfinance(symbols, period="1mo")
+    print(
+        "Pass 1/2: gather market + news + consumer social + investor crowding"
+        + (" + TikTok/IG/FB (SerpApi)" if serpapi_key else " + TikTok/IG/FB (DDGS fallback)")
+        + "…"
+    )
+
+    gathered: list[dict[str, Any]] = []
     for row in tickers:
         try:
-            results.append(process_ticker(client, row, massive_key, signal_date))
+            item = gather_ticker(
+                row,
+                massive_key,
+                signal_date,
+                serpapi_key=serpapi_key,
+                prefetched_bars=bars_by_ticker.get(str(row["ticker"]).upper()),
+                openai_key=openai_key,
+                anthropic_key=anthropic_key,
+            )
+            if item is not None:
+                gathered.append(item)
         except SystemExit:
             raise
         except Exception as exc:  # noqa: BLE001
             print(f"  ERROR {row.get('ticker')}: {exc}")
 
+    print(f"\nPass 2/2: percentile-normalize Consumer Demand Strength across {len(gathered)} ticker(s)…")
+    apply_cohort_normalization(gathered)
+
+    results = []
+    for item in gathered:
+        try:
+            results.append(persist_ticker(client, item))
+        except SystemExit:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            print(f"  ERROR persist {item['ticker_row'].get('ticker')}: {exc}")
+
     print(f"\nDone. Wrote {len(results)} daily_signals row(s) for {signal_date}.")
     if results:
         preview = ", ".join(
-            f"{r['ticker']}(α={r['alpha_gap_score']}, v={r['social_velocity']})" for r in results[:8]
+            f"{r['ticker']}(α={r['alpha_gap_score']}, v={r['social_velocity']}, "
+            f"intent={r['demand_conviction']}, inv={r.get('investor_chatter_score', 0)})"
+            for r in results[:8]
         )
         print(f"Preview: {preview}")
+        demands = sorted(
+            (r["social_velocity"] + r["demand_conviction"]) / 2 for r in results
+        )
+        if demands:
+            print(
+                f"Demand strength range: {demands[0]:.0f}–{demands[-1]:.0f} "
+                f"(median {demands[len(demands)//2]:.0f})"
+            )
     if not massive_key:
         print(
-            "\nNext: add MASSIVE_API_KEY=... to .env for Massive aggregates + Form 4 insider coverage."
+            "\nNext: set MASSIVE_API_KEY=... in .env for Massive aggregates, news, and Form 4 coverage "
+            "(yfinance fallback already used for prices/news)."
+        )
+    if not serpapi_key:
+        print(
+            "Tip: add SERPAPI_KEY=... to .env for Google-backed TikTok/Instagram/Facebook discovery "
+            "(DDGS fallback already ran if duckduckgo-search is installed)."
         )
     return 0
 

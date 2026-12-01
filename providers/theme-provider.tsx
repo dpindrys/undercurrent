@@ -5,7 +5,14 @@ import { type PropsWithChildren } from "react";
 
 export function ThemeProvider({ children }: PropsWithChildren) {
     return (
-        <NextThemeProvider disableTransitionOnChange attribute="class" value={{ light: "light-mode", dark: "dark-mode" }}>
+        <NextThemeProvider
+            disableTransitionOnChange
+            attribute="class"
+            defaultTheme="light"
+            enableSystem
+            storageKey="undercurrent-theme"
+            value={{ light: "light-mode", dark: "dark-mode" }}
+        >
             {children}
         </NextThemeProvider>
     );

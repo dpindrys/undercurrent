@@ -1,7 +1,8 @@
 @theme {
     /* FONT FAMILY */
     --font-body: var(--font-inter, "Inter"), -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
-    --font-display: var(--font-inter, "Inter"), -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    --font-display: var(--font-newsreader, "Newsreader"), Georgia, "Times New Roman", serif;
+    --font-serif: var(--font-newsreader, "Newsreader"), Georgia, "Times New Roman", serif;
     --font-mono: ui-monospace, "Roboto Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 
     /* FONT SIZE */
@@ -121,17 +122,32 @@
     --color-alpha-white: rgb(255 255 255);
     --color-alpha-black: rgb(0 0 0);
 
-    --color-brand-50: rgb(249 245 255);
-    --color-brand-100: rgb(244 235 255);
-    --color-brand-200: rgb(233 215 254);
-    --color-brand-300: rgb(214 187 251);
-    --color-brand-400: rgb(182 146 246);
-    --color-brand-500: rgb(158 119 237);
-    --color-brand-600: rgb(127 86 217);
-    --color-brand-700: rgb(105 65 198);
-    --color-brand-800: rgb(83 56 158);
-    --color-brand-900: rgb(66 48 125);
-    --color-brand-950: rgb(44 28 95);
+    /*
+     * Undercurrent enterprise palette (source of truth for light UI).
+     * Primary interactive: #0052CC — remaps Untitled UI “brand” away from purple.
+     */
+    --color-uc-primary: #0052cc;
+    --color-uc-secondary: #344054;
+    --color-uc-text-primary: #101828;
+    --color-uc-text-secondary: #667085;
+    --color-uc-border: #d0d5dd;
+    --color-uc-page: #f9fafb;
+    --color-uc-surface: #ffffff;
+    --color-uc-positive: #15803d;
+    --color-uc-negative: #b91c1c;
+    --color-uc-warning: #b45309;
+
+    --color-brand-50: #eff4ff;
+    --color-brand-100: #dce8ff;
+    --color-brand-200: #b7d0ff;
+    --color-brand-300: #85b0ff;
+    --color-brand-400: #4d8af5;
+    --color-brand-500: #1a6ae0;
+    --color-brand-600: #0052cc;
+    --color-brand-700: #0043a8;
+    --color-brand-800: #003580;
+    --color-brand-900: #00265c;
+    --color-brand-950: #001833;
 
     /* LIGHT MODE VARIABLES */
 
@@ -289,15 +305,15 @@
     --color-utility-amber-700: var(--color-amber-700);
 
     /* TEXT COLORS */
-    --color-text-primary: var(--color-neutral-900);
-    --color-text-tertiary: var(--color-neutral-600);
-    --color-text-error-primary: var(--color-red-600);
-    --color-text-warning-primary: var(--color-yellow-600);
-    --color-text-success-primary: var(--color-green-600);
+    --color-text-primary: var(--color-uc-text-primary);
+    --color-text-tertiary: var(--color-uc-text-secondary);
+    --color-text-error-primary: var(--color-uc-negative);
+    --color-text-warning-primary: var(--color-uc-warning);
+    --color-text-success-primary: var(--color-uc-positive);
     --color-text-white: var(--color-white);
-    --color-text-secondary: var(--color-neutral-700);
-    --color-text-secondary_hover: var(--color-neutral-800);
-    --color-text-tertiary_hover: var(--color-neutral-700);
+    --color-text-secondary: var(--color-uc-text-secondary);
+    --color-text-secondary_hover: var(--color-uc-secondary);
+    --color-text-tertiary_hover: var(--color-uc-secondary);
     --color-text-brand-secondary: var(--color-brand-700);
     --color-text-placeholder: var(--color-neutral-500);
     --color-text-brand-tertiary: var(--color-brand-600);
@@ -314,61 +330,61 @@
     --color-text-brand-secondary_hover: var(--color-brand-800);
 
     /* BORDER COLORS */
-    --color-border-primary: var(--color-neutral-300);
-    --color-border-secondary: var(--color-neutral-200);
-    --color-border-secondary_alt: rgb(0 0 0 / 0.1);
-    --color-border-tertiary: var(--color-neutral-100);
-    --color-border-error: var(--color-red-500);
-    --color-border-error_subtle: var(--color-red-300);
+    --color-border-primary: var(--color-uc-border);
+    --color-border-secondary: var(--color-uc-border);
+    --color-border-secondary_alt: rgb(16 24 40 / 0.08);
+    --color-border-tertiary: #eaecf0;
+    --color-border-error: var(--color-uc-negative);
+    --color-border-error_subtle: #fecaca;
     --color-border-brand: var(--color-brand-500);
     --color-border-brand_alt: var(--color-brand-600);
 
     /* FOREGROUND COLORS */
-    --color-fg-secondary: var(--color-neutral-700);
-    --color-fg-warning-primary: var(--color-yellow-600);
-    --color-fg-success-primary: var(--color-green-600);
+    --color-fg-secondary: var(--color-uc-secondary);
+    --color-fg-warning-primary: var(--color-uc-warning);
+    --color-fg-success-primary: var(--color-uc-positive);
     --color-fg-white: var(--color-white);
-    --color-fg-success-secondary: var(--color-green-500);
-    --color-fg-secondary_hover: var(--color-neutral-800);
-    --color-fg-primary: var(--color-neutral-900);
+    --color-fg-success-secondary: var(--color-uc-positive);
+    --color-fg-secondary_hover: var(--color-uc-text-primary);
+    --color-fg-primary: var(--color-uc-text-primary);
     --color-fg-brand-secondary: var(--color-brand-500);
-    --color-fg-brand-primary: var(--color-brand-600);
-    --color-fg-quaternary: var(--color-neutral-400);
-    --color-fg-quaternary_hover: var(--color-neutral-500);
-    --color-fg-error-primary: var(--color-red-600);
-    --color-fg-warning-secondary: var(--color-yellow-500);
-    --color-fg-error-secondary: var(--color-red-500);
-    --color-fg-tertiary: var(--color-neutral-600);
-    --color-fg-tertiary_hover: var(--color-neutral-700);
+    --color-fg-brand-primary: var(--color-uc-primary);
+    --color-fg-quaternary: var(--color-uc-text-secondary);
+    --color-fg-quaternary_hover: var(--color-uc-secondary);
+    --color-fg-error-primary: var(--color-uc-negative);
+    --color-fg-warning-secondary: var(--color-uc-warning);
+    --color-fg-error-secondary: var(--color-uc-negative);
+    --color-fg-tertiary: var(--color-uc-text-secondary);
+    --color-fg-tertiary_hover: var(--color-uc-secondary);
     --color-fg-brand-primary_alt: var(--color-fg-brand-primary);
     --color-fg-brand-secondary_alt: var(--color-fg-brand-secondary);
     --color-fg-brand-secondary_hover: var(--color-brand-600);
 
     /* BACKGROUND COLORS */
-    --color-bg-primary: var(--color-white);
-    --color-bg-tertiary: var(--color-neutral-100);
+    --color-bg-primary: var(--color-uc-surface);
+    --color-bg-tertiary: #eaecf0;
     --color-bg-brand-primary: var(--color-brand-50);
-    --color-bg-error-secondary: var(--color-red-100);
-    --color-bg-warning-primary: var(--color-yellow-50);
-    --color-bg-warning-secondary: var(--color-yellow-100);
-    --color-bg-success-primary: var(--color-green-50);
-    --color-bg-success-secondary: var(--color-green-100);
-    --color-bg-brand-solid: var(--color-brand-600);
-    --color-bg-secondary-solid: var(--color-neutral-600);
-    --color-bg-error-solid: var(--color-red-600);
-    --color-bg-warning-solid: var(--color-yellow-600);
-    --color-bg-success-solid: var(--color-green-600);
-    --color-bg-secondary_hover: var(--color-neutral-100);
-    --color-bg-primary_hover: var(--color-neutral-50);
-    --color-bg-active: var(--color-neutral-50);
+    --color-bg-error-secondary: #fee2e2;
+    --color-bg-warning-primary: #fffbeb;
+    --color-bg-warning-secondary: #fef3c7;
+    --color-bg-success-primary: #f0fdf4;
+    --color-bg-success-secondary: #dcfce7;
+    --color-bg-brand-solid: var(--color-uc-primary);
+    --color-bg-secondary-solid: var(--color-uc-secondary);
+    --color-bg-error-solid: var(--color-uc-negative);
+    --color-bg-warning-solid: var(--color-uc-warning);
+    --color-bg-success-solid: var(--color-uc-positive);
+    --color-bg-secondary_hover: #eaecf0;
+    --color-bg-primary_hover: var(--color-uc-page);
+    --color-bg-active: var(--color-uc-page);
     --color-bg-brand-solid_hover: var(--color-brand-700);
-    --color-bg-error-primary: var(--color-red-50);
+    --color-bg-error-primary: #fef2f2;
     --color-bg-brand-secondary: var(--color-brand-100);
-    --color-bg-secondary: var(--color-neutral-50);
-    --color-bg-quaternary: var(--color-neutral-200);
-    --color-bg-primary_alt: var(--color-white);
+    --color-bg-secondary: var(--color-uc-page);
+    --color-bg-quaternary: #eaecf0;
+    --color-bg-primary_alt: var(--color-uc-surface);
     --color-bg-brand-primary_alt: var(--color-brand-50);
-    --color-bg-secondary_alt: var(--color-neutral-50);
+    --color-bg-secondary_alt: var(--color-uc-page);
     --color-bg-overlay: var(--color-neutral-950);
     --color-bg-brand-section: var(--color-brand-800);
     --color-bg-brand-section_subtle: var(--color-brand-700);
@@ -383,8 +399,8 @@
     --color-featured-icon-light-fg-gray: var(--color-neutral-500);
     --color-featured-icon-light-fg-success: var(--color-green-600);
     --color-featured-icon-light-fg-warning: var(--color-yellow-600);
-    --color-focus-ring-error: var(--color-red-500);
-    --color-focus-ring: var(--color-brand-500);
+    --color-focus-ring-error: var(--color-uc-negative);
+    --color-focus-ring: var(--color-uc-primary);
     --color-footer-button-fg: var(--color-brand-200);
     --color-footer-button-fg_hover: var(--color-white);
     --color-icon-fg-brand: var(--color-brand-600);

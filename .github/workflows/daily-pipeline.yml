@@ -1,0 +1,39 @@
+name: Daily signal pipeline
+
+on:
+  schedule:
+    # Weekdays 4:30 PM EST (post-market) — 21:30 UTC
+    - cron: "30 21 * * 1-5"
+    # Weekdays 8:00 AM EST (overnight social) — 13:00 UTC
+    - cron: "0 13 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install supabase httpx yfinance requests pytrends python-dotenv ddgs duckduckgo-search
+
+      - name: Run full ticker pipeline
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
+          # Optional — when unset, pipeline skips TikTok/Instagram and keeps Reddit + Trends.
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python scripts/pipeline.py --all

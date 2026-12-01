@@ -1,5 +1,5 @@
-import { ExplorePage } from "@/src/components/explore/ExplorePage";
+import { DiscoveryPage } from "@/src/components/discovery/DiscoveryPage";
 
 export default function Home() {
-    return <ExplorePage />;
+    return <DiscoveryPage />;
 }

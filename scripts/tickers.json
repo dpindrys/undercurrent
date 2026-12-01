@@ -3,486 +3,1272 @@
     "ticker": "ELF",
     "company": "e.l.f. Beauty",
     "category": "Beauty & Skincare",
-    "keywords": ["halo glow", "lip oil", "ulta restock", "dupe", "tiktok beauty"],
-    "subreddits": ["MakeupAddiction", "Sephora", "beauty", "MUAontheCheap"],
+    "keywords": [
+      "halo glow",
+      "lip oil",
+      "ulta restock",
+      "dupe",
+      "tiktok beauty"
+    ],
+    "subreddits": [
+      "MakeupAddiction",
+      "Sephora",
+      "beauty",
+      "MUAontheCheap"
+    ],
     "materiality": "Viral mass-beauty SKUs drive a large share of growth and retail sell-through.",
-    "materiality_score": 86
+    "materiality_score": 86,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "elfcosmetics.com"
   },
   {
     "ticker": "CELH",
     "company": "Celsius Holdings",
     "category": "Restaurants & Beverage",
-    "keywords": ["celsius", "energy drink", "gym cooler", "flavor drop", "pepsi distribution"],
-    "subreddits": ["celsius", "EnergyDrinks", "fitness", "Supplements"],
+    "keywords": [
+      "celsius",
+      "energy drink",
+      "gym cooler",
+      "flavor drop",
+      "pepsi distribution"
+    ],
+    "subreddits": [
+      "celsius",
+      "EnergyDrinks",
+      "fitness",
+      "Supplements"
+    ],
     "materiality": "Brand heat and distribution gains translate directly into category volume.",
-    "materiality_score": 85
+    "materiality_score": 85,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "celsius.com"
   },
   {
     "ticker": "ONON",
     "company": "On Holding",
     "category": "Apparel & Footwear",
-    "keywords": ["cloudmonster", "cloudsurfer", "on cloud", "running shoe", "restock"],
-    "subreddits": ["Running", "AdvancedRunning", "BuyItForLife", "sneakers"],
+    "keywords": [
+      "cloudmonster",
+      "cloudsurfer",
+      "on cloud",
+      "running shoe",
+      "restock"
+    ],
+    "subreddits": [
+      "Running",
+      "AdvancedRunning",
+      "BuyItForLife",
+      "sneakers"
+    ],
     "materiality": "Hero running franchises concentrate growth and scarcity narratives.",
-    "materiality_score": 84
+    "materiality_score": 84,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "on.com"
   },
   {
     "ticker": "DECK",
     "company": "Deckers Outdoor",
     "category": "Apparel & Footwear",
-    "keywords": ["hoka", "bondi", "clifton", "ugg", "sold out"],
-    "subreddits": ["Running", "Hoka", "frugalmalefashion", "sneakers"],
+    "keywords": [
+      "hoka",
+      "bondi",
+      "clifton",
+      "ugg",
+      "sold out"
+    ],
+    "subreddits": [
+      "Running",
+      "Hoka",
+      "frugalmalefashion",
+      "sneakers"
+    ],
     "materiality": "Hoka/UGG sell-outs are high-visibility proxies for brand demand.",
-    "materiality_score": 88
+    "materiality_score": 88,
+    "market_cap_tier": "Large-Cap",
+    "domain": "hoka.com"
   },
   {
     "ticker": "BIRK",
     "company": "Birkenstock Holding",
     "category": "Apparel & Footwear",
-    "keywords": ["birkenstock", "arizona", "boston clog", "comfort shoe"],
-    "subreddits": ["BuyItForLife", "femalefashionadvice", "malefashionadvice"],
+    "keywords": [
+      "birkenstock",
+      "arizona",
+      "boston clog",
+      "comfort shoe"
+    ],
+    "subreddits": [
+      "BuyItForLife",
+      "femalefashionadvice",
+      "malefashionadvice"
+    ],
     "materiality": "Core silhouette demand and pricing power show up in restock chatter.",
-    "materiality_score": 74
+    "materiality_score": 74,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "birkenstock.com"
   },
   {
     "ticker": "CROX",
     "company": "Crocs",
     "category": "Apparel & Footwear",
-    "keywords": ["crocs", "jibbitz", "echo clog", "heyzdude", "collab drop"],
-    "subreddits": ["crocs", "sneakers", "streetwear"],
+    "keywords": [
+      "crocs",
+      "jibbitz",
+      "echo clog",
+      "heyzdude",
+      "collab drop"
+    ],
+    "subreddits": [
+      "crocs",
+      "sneakers",
+      "streetwear"
+    ],
     "materiality": "Collab and clog demand remain concentrated brand drivers.",
-    "materiality_score": 72
+    "materiality_score": 72,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "crocs.com"
   },
   {
     "ticker": "LULU",
     "company": "Lululemon Athletica",
     "category": "Apparel & Footwear",
-    "keywords": ["align", "define jacket", "scuba hoodie", "restock", "lululemon"],
-    "subreddits": ["lululemon", "xxfitness", "frugalmalefashion"],
+    "keywords": [
+      "align",
+      "define jacket",
+      "scuba hoodie",
+      "restock",
+      "lululemon"
+    ],
+    "subreddits": [
+      "lululemon",
+      "xxfitness",
+      "frugalmalefashion"
+    ],
     "materiality": "Hero apparel SKUs and membership culture drive recurring demand signals.",
-    "materiality_score": 80
+    "materiality_score": 80,
+    "market_cap_tier": "Large-Cap",
+    "domain": "lululemon.com"
   },
   {
     "ticker": "ANF",
     "company": "Abercrombie & Fitch",
     "category": "Apparel & Footwear",
-    "keywords": ["abercrombie", "curve love", "hollister", "tiktok haul"],
-    "subreddits": ["femalefashionadvice", "malefashionadvice", "FrugalFemaleFashion"],
+    "keywords": [
+      "abercrombie",
+      "curve love",
+      "hollister",
+      "tiktok haul"
+    ],
+    "subreddits": [
+      "femalefashionadvice",
+      "malefashionadvice",
+      "FrugalFemaleFashion"
+    ],
     "materiality": "Social hauls and fit chatter track brand reacceleration.",
-    "materiality_score": 78
+    "materiality_score": 78,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "abercrombie.com"
   },
   {
     "ticker": "GAP",
     "company": "Gap",
     "category": "Apparel & Footwear",
-    "keywords": ["gap", "old navy", "banana republic", "denim", "athleisure"],
-    "subreddits": ["frugalmalefashion", "FrugalFemaleFashion", "femalefashionadvice"],
+    "keywords": [
+      "gap",
+      "old navy",
+      "banana republic",
+      "denim",
+      "athleisure"
+    ],
+    "subreddits": [
+      "frugalmalefashion",
+      "FrugalFemaleFashion",
+      "femalefashionadvice"
+    ],
     "materiality": "Multi-banner traffic and denim/athleisure chatter proxy turnaround.",
-    "materiality_score": 68
+    "materiality_score": 68,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "gap.com"
   },
   {
     "ticker": "URBN",
     "company": "Urban Outfitters",
     "category": "Apparel & Footwear",
-    "keywords": ["urban outfitters", "anthropologie", "free people", "fp movement"],
-    "subreddits": ["femalefashionadvice", "FrugalFemaleFashion", "weddingplanning"],
+    "keywords": [
+      "urban outfitters",
+      "anthropologie",
+      "free people",
+      "fp movement"
+    ],
+    "subreddits": [
+      "femalefashionadvice",
+      "FrugalFemaleFashion",
+      "weddingplanning"
+    ],
     "materiality": "Anthropologie/FP demand is a visible share of consolidated growth.",
-    "materiality_score": 70
+    "materiality_score": 70,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "urbanoutfitters.com"
   },
   {
     "ticker": "ULTA",
     "company": "Ulta Beauty",
     "category": "Beauty & Skincare",
-    "keywords": ["ulta", "beauty haul", "points multiplier", "restock", "shop-in"],
-    "subreddits": ["Ulta", "MakeupAddiction", "beauty"],
+    "keywords": [
+      "ulta",
+      "beauty haul",
+      "points multiplier",
+      "restock",
+      "shop-in"
+    ],
+    "subreddits": [
+      "Ulta",
+      "MakeupAddiction",
+      "beauty"
+    ],
     "materiality": "Traffic and exclusives chatter lead retail beauty comps.",
-    "materiality_score": 76
+    "materiality_score": 76,
+    "market_cap_tier": "Large-Cap",
+    "domain": "ulta.com"
   },
   {
     "ticker": "ODD",
     "company": "Oddity Tech",
     "category": "Beauty & Skincare",
-    "keywords": ["spoiledchild", "facetool", "oddity", "ai beauty", "quiz"],
-    "subreddits": ["SkincareAddiction", "30PlusSkinCare", "beauty"],
+    "keywords": [
+      "spoiledchild",
+      "facetool",
+      "oddity",
+      "ai beauty",
+      "quiz"
+    ],
+    "subreddits": [
+      "SkincareAddiction",
+      "30PlusSkinCare",
+      "beauty"
+    ],
     "materiality": "DTC quiz conversion and viral SKUs concentrate revenue quality.",
-    "materiality_score": 79
+    "materiality_score": 79,
+    "market_cap_tier": "Small-Cap",
+    "domain": "odditybeauty.com"
   },
   {
     "ticker": "SHAK",
     "company": "Shake Shack",
     "category": "Restaurants & Beverage",
-    "keywords": ["shake shack", "shackburger", "line", "app order", "concrete"],
-    "subreddits": ["fastfood", "nyc", "Doordash"],
+    "keywords": [
+      "shake shack",
+      "shackburger",
+      "line",
+      "app order",
+      "concrete"
+    ],
+    "subreddits": [
+      "fastfood",
+      "nyc",
+      "Doordash"
+    ],
     "materiality": "Unit traffic and LTO social spikes map to same-store demand.",
-    "materiality_score": 71
+    "materiality_score": 71,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "shakehack.com"
   },
   {
     "ticker": "CAVA",
     "company": "Cava Group",
     "category": "Restaurants & Beverage",
-    "keywords": ["cava", "harissa", "spicy lamb", "mediterranean", "long line"],
-    "subreddits": ["fastfood", "vegancirclejerk", "MealPrepSunday"],
+    "keywords": [
+      "cava",
+      "harissa",
+      "spicy lamb",
+      "mediterranean",
+      "long line"
+    ],
+    "subreddits": [
+      "fastfood",
+      "vegancirclejerk",
+      "MealPrepSunday"
+    ],
     "materiality": "Line/traffic virality is a leading unit-demand proxy.",
-    "materiality_score": 81
+    "materiality_score": 81,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "cava.com"
   },
   {
     "ticker": "CMG",
     "company": "Chipotle Mexican Grill",
     "category": "Restaurants & Beverage",
-    "keywords": ["chipotle", "burrito bowl", "menu hack", "digital order", "lto"],
-    "subreddits": ["chipotle", "fastfood", "Doordash"],
+    "keywords": [
+      "chipotle",
+      "burrito bowl",
+      "menu hack",
+      "digital order",
+      "lto"
+    ],
+    "subreddits": [
+      "chipotle",
+      "fastfood",
+      "Doordash"
+    ],
     "materiality": "Digital mix and LTO chatter remain mature but still demand-visible.",
-    "materiality_score": 74
+    "materiality_score": 74,
+    "market_cap_tier": "Large-Cap",
+    "domain": "chipotle.com"
   },
   {
     "ticker": "WING",
     "company": "Wingstop",
     "category": "Restaurants & Beverage",
-    "keywords": ["wingstop", "flavor of the month", "garlic parmesan", "delivery"],
-    "subreddits": ["fastfood", "Doordash", "wingstop"],
+    "keywords": [
+      "wingstop",
+      "flavor of the month",
+      "garlic parmesan",
+      "delivery"
+    ],
+    "subreddits": [
+      "fastfood",
+      "Doordash",
+      "wingstop"
+    ],
     "materiality": "Flavor LTOs drive measurable order spikes and delivery rank chatter.",
-    "materiality_score": 77
+    "materiality_score": 77,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "wingstop.com"
   },
   {
     "ticker": "BROS",
     "company": "Dutch Bros",
     "category": "Restaurants & Beverage",
-    "keywords": ["dutch bros", "rebel", "broista", "drive thru", "secret menu"],
-    "subreddits": ["dutchbros", "Coffee", "fastfood"],
+    "keywords": [
+      "dutch bros",
+      "rebel",
+      "broista",
+      "drive thru",
+      "secret menu"
+    ],
+    "subreddits": [
+      "dutchbros",
+      "Coffee",
+      "fastfood"
+    ],
     "materiality": "Drive-thru culture and Rebel drinks concentrate unit economics narrative.",
-    "materiality_score": 73
+    "materiality_score": 73,
+    "market_cap_tier": "Small-Cap",
+    "domain": "dutchbros.com"
   },
   {
     "ticker": "SG",
     "company": "Sweetgreen",
     "category": "Restaurants & Beverage",
-    "keywords": ["sweetgreen", "salad", "infinite kitchen", "harvest bowl", "line"],
-    "subreddits": ["nyc", "loseit", "MealPrepSunday"],
+    "keywords": [
+      "sweetgreen",
+      "salad",
+      "infinite kitchen",
+      "harvest bowl",
+      "line"
+    ],
+    "subreddits": [
+      "nyc",
+      "loseit",
+      "MealPrepSunday"
+    ],
     "materiality": "Automation and lunch traffic chatter track brand demand quality.",
-    "materiality_score": 69
+    "materiality_score": 69,
+    "market_cap_tier": "Small-Cap",
+    "domain": "eatsweetgreen.com"
   },
   {
     "ticker": "OTLY",
     "company": "Oatly Group",
     "category": "Restaurants & Beverage",
-    "keywords": ["oatly", "oat milk", "barista edition", "cafe", "plant milk"],
-    "subreddits": ["Coffee", "vegan", "PlantBasedDiet"],
+    "keywords": [
+      "oatly",
+      "oat milk",
+      "barista edition",
+      "cafe",
+      "plant milk"
+    ],
+    "subreddits": [
+      "Coffee",
+      "vegan",
+      "PlantBasedDiet"
+    ],
     "materiality": "Barista channel adoption shows up in cafe and retail mention mix.",
-    "materiality_score": 62
+    "materiality_score": 62,
+    "market_cap_tier": "Penny / Micro-Cap",
+    "domain": "oatly.com"
   },
   {
     "ticker": "VITL",
     "company": "Vital Farms",
     "category": "Restaurants & Beverage",
-    "keywords": ["vital farms", "pasture raised eggs", "butter", "costco eggs"],
-    "subreddits": ["Costco", "Homesteading", "EatCheapAndHealthy"],
+    "keywords": [
+      "vital farms",
+      "pasture raised eggs",
+      "butter",
+      "costco eggs"
+    ],
+    "subreddits": [
+      "Costco",
+      "Homesteading",
+      "EatCheapAndHealthy"
+    ],
     "materiality": "Premium egg/butter shelf presence and restock talk signal category share.",
-    "materiality_score": 67
+    "materiality_score": 67,
+    "market_cap_tier": "Small-Cap",
+    "domain": "vitalfarms.com"
   },
   {
     "ticker": "FRPT",
     "company": "Freshpet",
     "category": "Home & Retail",
-    "keywords": ["freshpet", "fresh dog food", "fridge", "pet food", "sold out"],
-    "subreddits": ["dogs", "puppy101", "Petfood"],
+    "keywords": [
+      "freshpet",
+      "fresh dog food",
+      "fridge",
+      "pet food",
+      "sold out"
+    ],
+    "subreddits": [
+      "dogs",
+      "puppy101",
+      "Petfood"
+    ],
     "materiality": "Fridge outages and restock hunts are high-conviction demand receipts.",
-    "materiality_score": 75
+    "materiality_score": 75,
+    "market_cap_tier": "Small-Cap",
+    "domain": "freshpet.com"
   },
   {
     "ticker": "YETI",
     "company": "YETI Holdings",
     "category": "Home & Retail",
-    "keywords": ["yeti", "rambler", "cooler", "tumbler", "custom"],
-    "subreddits": ["CampingandHiking", "golf", "BuyItForLife"],
+    "keywords": [
+      "yeti",
+      "rambler",
+      "cooler",
+      "tumbler",
+      "custom"
+    ],
+    "subreddits": [
+      "CampingandHiking",
+      "golf",
+      "BuyItForLife"
+    ],
     "materiality": "Drinkware/cooler culture drives brand premium and repeat purchase.",
-    "materiality_score": 70
+    "materiality_score": 70,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "yeti.com"
   },
   {
     "ticker": "SHOO",
     "company": "Steven Madden",
     "category": "Apparel & Footwear",
-    "keywords": ["steve madden", "boots", "heels", "tiktok shoes"],
-    "subreddits": ["femalefashionadvice", "RepLadies", "FrugalFemaleFashion"],
+    "keywords": [
+      "steve madden",
+      "boots",
+      "heels",
+      "tiktok shoes"
+    ],
+    "subreddits": [
+      "femalefashionadvice",
+      "RepLadies",
+      "FrugalFemaleFashion"
+    ],
     "materiality": "Trend footwear cycles show up quickly in social haul chatter.",
-    "materiality_score": 66
+    "materiality_score": 66,
+    "market_cap_tier": "Small-Cap",
+    "domain": "stevemadden.com"
   },
   {
     "ticker": "DUOL",
     "company": "Duolingo",
     "category": "Gaming & Media",
-    "keywords": ["duolingo", "streak", "duo owl", "super duolingo", "language"],
-    "subreddits": ["duolingo", "languagelearning", "memes"],
+    "keywords": [
+      "duolingo",
+      "streak",
+      "duo owl",
+      "super duolingo",
+      "language"
+    ],
+    "subreddits": [
+      "duolingo",
+      "languagelearning",
+      "memes"
+    ],
     "materiality": "Streak culture and Super conversion are core engagement monetization levers.",
-    "materiality_score": 73
+    "materiality_score": 73,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "duolingo.com"
   },
   {
     "ticker": "RBLX",
     "company": "Roblox",
     "category": "Gaming & Media",
-    "keywords": ["roblox", "ugc", "robux", "experience", "creator"],
-    "subreddits": ["roblox", "RobloxHelp", "gaming"],
+    "keywords": [
+      "roblox",
+      "ugc",
+      "robux",
+      "experience",
+      "creator"
+    ],
+    "subreddits": [
+      "roblox",
+      "RobloxHelp",
+      "gaming"
+    ],
     "materiality": "UGC virality and Robux spend map to platform engagement quality.",
-    "materiality_score": 79
+    "materiality_score": 79,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "roblox.com"
   },
   {
     "ticker": "TTWO",
     "company": "Take-Two Interactive",
     "category": "Gaming & Media",
-    "keywords": ["gta", "gta online", "rockstar", "wishlist", "take two"],
-    "subreddits": ["GTAV", "GTA6", "pcgaming"],
+    "keywords": [
+      "gta",
+      "gta online",
+      "rockstar",
+      "wishlist",
+      "take two"
+    ],
+    "subreddits": [
+      "GTAV",
+      "GTA6",
+      "pcgaming"
+    ],
     "materiality": "GTA franchise hype cycles dominate near-term demand narratives.",
-    "materiality_score": 82
+    "materiality_score": 82,
+    "market_cap_tier": "Large-Cap",
+    "domain": "take2games.com"
   },
   {
     "ticker": "EA",
     "company": "Electronic Arts",
     "category": "Gaming & Media",
-    "keywords": ["ea sports", "fc", "madden", "apex", "ultimate team"],
-    "subreddits": ["EASportsFC", "Madden", "apexlegends"],
+    "keywords": [
+      "ea sports",
+      "fc",
+      "madden",
+      "apex",
+      "ultimate team"
+    ],
+    "subreddits": [
+      "EASportsFC",
+      "Madden",
+      "apexlegends"
+    ],
     "materiality": "Live-service and Ultimate Team engagement concentrate recurring spend.",
-    "materiality_score": 76
+    "materiality_score": 76,
+    "market_cap_tier": "Large-Cap",
+    "domain": "ea.com"
   },
   {
     "ticker": "LOGI",
     "company": "Logitech",
     "category": "Consumer Tech",
-    "keywords": ["logitech", "mx master", "g pro", "webcam", "keyboard"],
-    "subreddits": ["MouseReview", "MechanicalKeyboards", "battlestations"],
+    "keywords": [
+      "logitech",
+      "mx master",
+      "g pro",
+      "webcam",
+      "keyboard"
+    ],
+    "subreddits": [
+      "MouseReview",
+      "MechanicalKeyboards",
+      "battlestations"
+    ],
     "materiality": "Peripheral upgrade cycles are visible in creator/setup content.",
-    "materiality_score": 68
+    "materiality_score": 68,
+    "market_cap_tier": "Large-Cap",
+    "domain": "logitech.com"
   },
   {
     "ticker": "SONO",
     "company": "Sonos",
     "category": "Consumer Tech",
-    "keywords": ["sonos", "era", "arc", "soundbar", "multi room"],
-    "subreddits": ["sonos", "hometheater", "audiophile"],
+    "keywords": [
+      "sonos",
+      "era",
+      "arc",
+      "soundbar",
+      "multi room"
+    ],
+    "subreddits": [
+      "sonos",
+      "hometheater",
+      "audiophile"
+    ],
     "materiality": "Home audio setup threads proxy replacement and attach demand.",
-    "materiality_score": 70
+    "materiality_score": 70,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "sonos.com"
   },
   {
     "ticker": "GPRO",
     "company": "GoPro",
     "category": "Consumer Tech",
-    "keywords": ["gopro", "hero", "action camera", "vlog", "snow"],
-    "subreddits": ["gopro", "ActionCameras", "skiing"],
+    "keywords": [
+      "gopro",
+      "hero",
+      "action camera",
+      "vlog",
+      "snow"
+    ],
+    "subreddits": [
+      "gopro",
+      "ActionCameras",
+      "skiing"
+    ],
     "materiality": "Seasonal action capture demand shows in creator and outdoor chatter.",
-    "materiality_score": 58
+    "materiality_score": 58,
+    "market_cap_tier": "Penny / Micro-Cap",
+    "domain": "gopro.com"
   },
   {
     "ticker": "CRSR",
     "company": "Corsair Gaming",
     "category": "Consumer Tech",
-    "keywords": ["corsair", "icue", "gaming pc", "headset", "aio"],
-    "subreddits": ["Corsair", "buildapc", "pcmasterrace"],
+    "keywords": [
+      "corsair",
+      "icue",
+      "gaming pc",
+      "headset",
+      "aio"
+    ],
+    "subreddits": [
+      "Corsair",
+      "buildapc",
+      "pcmasterrace"
+    ],
     "materiality": "PC component and peripheral cycles track enthusiast spend.",
-    "materiality_score": 64
+    "materiality_score": 64,
+    "market_cap_tier": "Small-Cap",
+    "domain": "corsair.com"
   },
   {
     "ticker": "GRMN",
     "company": "Garmin",
     "category": "Consumer Tech",
-    "keywords": ["garmin", "forerunner", "fenix", "watch face", "training load"],
-    "subreddits": ["Garmin", "running", "triathlon"],
+    "keywords": [
+      "garmin",
+      "forerunner",
+      "fenix",
+      "watch face",
+      "training load"
+    ],
+    "subreddits": [
+      "Garmin",
+      "running",
+      "triathlon"
+    ],
     "materiality": "Wearable training culture drives upgrade and attach demand.",
-    "materiality_score": 77
+    "materiality_score": 77,
+    "market_cap_tier": "Large-Cap",
+    "domain": "garmin.com"
   },
   {
     "ticker": "PTON",
     "company": "Peloton Interactive",
     "category": "Consumer Tech",
-    "keywords": ["peloton", "bike+", "tread", "instructor", "challenge"],
-    "subreddits": ["pelotoncycle", "xxfitness", "homegym"],
+    "keywords": [
+      "peloton",
+      "bike+",
+      "tread",
+      "instructor",
+      "challenge"
+    ],
+    "subreddits": [
+      "pelotoncycle",
+      "xxfitness",
+      "homegym"
+    ],
     "materiality": "Class engagement and hardware scarcity anecdotes track demand recovery.",
-    "materiality_score": 68
+    "materiality_score": 68,
+    "market_cap_tier": "Small-Cap",
+    "domain": "onepeloton.com"
   },
   {
     "ticker": "PLNT",
     "company": "Planet Fitness",
     "category": "Consumer Tech",
-    "keywords": ["planet fitness", "black card", "gym", "new year", "pf"],
-    "subreddits": ["planetfitness", "loseit", "Fitness"],
+    "keywords": [
+      "planet fitness",
+      "black card",
+      "gym",
+      "new year",
+      "pf"
+    ],
+    "subreddits": [
+      "planetfitness",
+      "loseit",
+      "Fitness"
+    ],
     "materiality": "Membership promo and traffic chatter proxy join/cancel dynamics.",
-    "materiality_score": 65
+    "materiality_score": 65,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "planetfitness.com"
   },
   {
     "ticker": "WRBY",
     "company": "Warby Parker",
     "category": "Consumer Tech",
-    "keywords": ["warby parker", "glasses", "home try on", "frames", "contacts"],
-    "subreddits": ["WarbyParker", "frugal", "malefashionadvice"],
+    "keywords": [
+      "warby parker",
+      "glasses",
+      "home try on",
+      "frames",
+      "contacts"
+    ],
+    "subreddits": [
+      "WarbyParker",
+      "frugal",
+      "malefashionadvice"
+    ],
     "materiality": "Try-on and frame drops concentrate DTC eyewear demand signals.",
-    "materiality_score": 69
+    "materiality_score": 69,
+    "market_cap_tier": "Small-Cap",
+    "domain": "warbyparker.com"
   },
   {
     "ticker": "BBWI",
     "company": "Bath & Body Works",
     "category": "Home & Retail",
-    "keywords": ["bath and body works", "candle day", "body care", "semi annual sale"],
-    "subreddits": ["BathandBodyWorks", "fragrance", "Coupons"],
+    "keywords": [
+      "bath and body works",
+      "candle day",
+      "body care",
+      "semi annual sale"
+    ],
+    "subreddits": [
+      "BathandBodyWorks",
+      "fragrance",
+      "Coupons"
+    ],
     "materiality": "Candle Day and SAS chatter are high-frequency demand receipts.",
-    "materiality_score": 72
+    "materiality_score": 72,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "bathandbodyworks.com"
   },
   {
     "ticker": "FIVE",
     "company": "Five Below",
     "category": "Home & Retail",
-    "keywords": ["five below", "new arrivals", "teen", "impulse buy", "restock"],
-    "subreddits": ["FiveBelow", "Frugal", "teenagers"],
+    "keywords": [
+      "five below",
+      "new arrivals",
+      "teen",
+      "impulse buy",
+      "restock"
+    ],
+    "subreddits": [
+      "FiveBelow",
+      "Frugal",
+      "teenagers"
+    ],
     "materiality": "Treasure-hunt and teen viral finds proxy traffic intensity.",
-    "materiality_score": 71
+    "materiality_score": 71,
+    "market_cap_tier": "Small-Cap",
+    "domain": "fivebelow.com"
   },
   {
     "ticker": "ASO",
     "company": "Academy Sports",
     "category": "Home & Retail",
-    "keywords": ["academy sports", "yeti cooler", "hunting", "cleats", "outdoor"],
-    "subreddits": ["Hunting", "sports", "Frugal"],
+    "keywords": [
+      "academy sports",
+      "yeti cooler",
+      "hunting",
+      "cleats",
+      "outdoor"
+    ],
+    "subreddits": [
+      "Hunting",
+      "sports",
+      "Frugal"
+    ],
     "materiality": "Seasonal outdoor/sports gear chatter tracks retail demand.",
-    "materiality_score": 66
+    "materiality_score": 66,
+    "market_cap_tier": "Small-Cap",
+    "domain": "academy.com"
   },
   {
     "ticker": "DKS",
     "company": "Dick's Sporting Goods",
     "category": "Home & Retail",
-    "keywords": ["dicks sporting goods", "house of sport", "cleats", "golf", "running"],
-    "subreddits": ["running", "golf", "soccer"],
+    "keywords": [
+      "dicks sporting goods",
+      "house of sport",
+      "cleats",
+      "golf",
+      "running"
+    ],
+    "subreddits": [
+      "running",
+      "golf",
+      "soccer"
+    ],
     "materiality": "House of Sport traffic and category hauls show retail engagement.",
-    "materiality_score": 70
+    "materiality_score": 70,
+    "market_cap_tier": "Large-Cap",
+    "domain": "dickssportinggoods.com"
   },
   {
     "ticker": "WSM",
     "company": "Williams-Sonoma",
     "category": "Home & Retail",
-    "keywords": ["pottery barn", "west elm", "williams sonoma", "registry", "furniture"],
-    "subreddits": ["InteriorDesign", "HomeDecorating", "weddingplanning"],
+    "keywords": [
+      "pottery barn",
+      "west elm",
+      "williams sonoma",
+      "registry",
+      "furniture"
+    ],
+    "subreddits": [
+      "InteriorDesign",
+      "HomeDecorating",
+      "weddingplanning"
+    ],
     "materiality": "Brand-site makeover content and registry alerts proxy home demand.",
-    "materiality_score": 76
+    "materiality_score": 76,
+    "market_cap_tier": "Large-Cap",
+    "domain": "williams-sonoma.com"
   },
   {
     "ticker": "RH",
     "company": "RH",
     "category": "Home & Retail",
-    "keywords": ["rh", "restoration hardware", "gallery", "membership", "backorder"],
-    "subreddits": ["InteriorDesign", "luxury", "HomeDecorating"],
+    "keywords": [
+      "rh",
+      "restoration hardware",
+      "gallery",
+      "membership",
+      "backorder"
+    ],
+    "subreddits": [
+      "InteriorDesign",
+      "luxury",
+      "HomeDecorating"
+    ],
     "materiality": "Lead-time/backorder language signals high-intent luxury demand.",
-    "materiality_score": 72
+    "materiality_score": 72,
+    "market_cap_tier": "Large-Cap",
+    "domain": "rh.com"
   },
   {
     "ticker": "W",
     "company": "Wayfair",
     "category": "Home & Retail",
-    "keywords": ["wayfair", "furniture", "way day", "apartment", "decor"],
-    "subreddits": ["ApartmentDesign", "femalelivingspace", "malelivingspace"],
+    "keywords": [
+      "wayfair",
+      "furniture",
+      "way day",
+      "apartment",
+      "decor"
+    ],
+    "subreddits": [
+      "ApartmentDesign",
+      "femalelivingspace",
+      "malelivingspace"
+    ],
     "materiality": "Promo events and furniture hauls track online home spend.",
-    "materiality_score": 67
+    "materiality_score": 67,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "wayfair.com"
   },
   {
     "ticker": "CHWY",
     "company": "Chewy",
     "category": "Home & Retail",
-    "keywords": ["chewy", "autoship", "dog food", "pet pharmacy", "treats"],
-    "subreddits": ["dogs", "cats", "Petfood"],
+    "keywords": [
+      "chewy",
+      "autoship",
+      "dog food",
+      "pet pharmacy",
+      "treats"
+    ],
+    "subreddits": [
+      "dogs",
+      "cats",
+      "Petfood"
+    ],
     "materiality": "Autoship and pharmacy chatter concentrate recurring pet spend.",
-    "materiality_score": 74
+    "materiality_score": 74,
+    "market_cap_tier": "Large-Cap",
+    "domain": "chewy.com"
   },
   {
     "ticker": "MAT",
     "company": "Mattel",
     "category": "Gaming & Media",
-    "keywords": ["barbie", "hot wheels", "mattel", "collector", "drop"],
-    "subreddits": ["barbie", "HotWheels", "toys"],
+    "keywords": [
+      "barbie",
+      "hot wheels",
+      "mattel",
+      "collector",
+      "drop"
+    ],
+    "subreddits": [
+      "barbie",
+      "HotWheels",
+      "toys"
+    ],
     "materiality": "Collector drops and franchise heat drive toy demand cycles.",
-    "materiality_score": 71
+    "materiality_score": 71,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "mattel.com"
   },
   {
     "ticker": "HAS",
     "company": "Hasbro",
     "category": "Gaming & Media",
-    "keywords": ["hasbro", "transformers", "magic the gathering", "nerf", "monopoly"],
-    "subreddits": ["magicTCG", "transformers", "boardgames"],
+    "keywords": [
+      "hasbro",
+      "transformers",
+      "magic the gathering",
+      "nerf",
+      "monopoly"
+    ],
+    "subreddits": [
+      "magicTCG",
+      "transformers",
+      "boardgames"
+    ],
     "materiality": "TCG and franchise drops concentrate high-engagement spend.",
-    "materiality_score": 73
+    "materiality_score": 73,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "hasbro.com"
   },
   {
     "ticker": "FNKO",
     "company": "Funko",
     "category": "Gaming & Media",
-    "keywords": ["funko", "pop", "exclusive", "convention", "chase"],
-    "subreddits": ["funkopop", "collectables", "disney"],
+    "keywords": [
+      "funko",
+      "pop",
+      "exclusive",
+      "convention",
+      "chase"
+    ],
+    "subreddits": [
+      "funkopop",
+      "collectables",
+      "disney"
+    ],
     "materiality": "Exclusive/chase drops create bursty collector demand signals.",
-    "materiality_score": 60
+    "materiality_score": 60,
+    "market_cap_tier": "Penny / Micro-Cap",
+    "domain": "funko.com"
   },
   {
     "ticker": "BBY",
     "company": "Best Buy",
     "category": "Consumer Tech",
-    "keywords": ["best buy", "open box", "geek squad", "oled", "preorder"],
-    "subreddits": ["bapcsalescanada", "buildapcsales", "television"],
+    "keywords": [
+      "best buy",
+      "open box",
+      "geek squad",
+      "oled",
+      "preorder"
+    ],
+    "subreddits": [
+      "bapcsalescanada",
+      "buildapcsales",
+      "television"
+    ],
     "materiality": "Preorder and open-box chatter proxy consumer electronics traffic.",
-    "materiality_score": 69
+    "materiality_score": 69,
+    "market_cap_tier": "Large-Cap",
+    "domain": "bestbuy.com"
   },
   {
     "ticker": "SPOT",
     "company": "Spotify",
     "category": "Gaming & Media",
-    "keywords": ["spotify", "wrapped", "playlist", "podcast", "premium"],
-    "subreddits": ["spotify", "podcasts", "Music"],
+    "keywords": [
+      "spotify",
+      "wrapped",
+      "playlist",
+      "podcast",
+      "premium"
+    ],
+    "subreddits": [
+      "spotify",
+      "podcasts",
+      "Music"
+    ],
     "materiality": "Wrapped and Premium conversion moments concentrate engagement monetization.",
-    "materiality_score": 78
+    "materiality_score": 78,
+    "market_cap_tier": "Large-Cap",
+    "domain": "spotify.com"
   },
   {
     "ticker": "NFLX",
     "company": "Netflix",
     "category": "Gaming & Media",
-    "keywords": ["netflix", "binge", "password sharing", "hit series", "ad tier"],
-    "subreddits": ["netflix", "television", "movies"],
+    "keywords": [
+      "netflix",
+      "binge",
+      "password sharing",
+      "hit series",
+      "ad tier"
+    ],
+    "subreddits": [
+      "netflix",
+      "television",
+      "movies"
+    ],
     "materiality": "Hit-title virality and plan mix chatter track subscriber demand.",
-    "materiality_score": 80
+    "materiality_score": 80,
+    "market_cap_tier": "Large-Cap",
+    "domain": "netflix.com"
   },
   {
     "ticker": "RDDT",
     "company": "Reddit",
     "category": "Gaming & Media",
-    "keywords": ["reddit", "subreddit", "karma", "ipo", "front page"],
-    "subreddits": ["reddit", "TheoryOfReddit", "technology"],
+    "keywords": [
+      "reddit",
+      "subreddit",
+      "karma",
+      "ipo",
+      "front page"
+    ],
+    "subreddits": [
+      "reddit",
+      "TheoryOfReddit",
+      "technology"
+    ],
     "materiality": "Platform engagement is itself the demand surface for social arbitrage.",
-    "materiality_score": 75
+    "materiality_score": 75,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "reddit.com"
   },
   {
     "ticker": "ASTS",
     "company": "AST SpaceMobile",
     "category": "Space",
-    "keywords": ["asts", "spacemobile", "satellite", "direct to cell", "spectrum"],
-    "subreddits": ["ASTSpaceMobile", "space", "stocks"],
+    "keywords": [
+      "asts",
+      "spacemobile",
+      "satellite",
+      "direct to cell",
+      "spectrum"
+    ],
+    "subreddits": [
+      "ASTSpaceMobile",
+      "space",
+      "stocks"
+    ],
     "materiality": "Satellite demo milestones drive retail conviction ahead of Street parity.",
-    "materiality_score": 70
+    "materiality_score": 70,
+    "market_cap_tier": "Small-Cap",
+    "domain": "ast-science.com"
   },
   {
     "ticker": "RKLB",
     "company": "Rocket Lab",
     "category": "Space",
-    "keywords": ["rocket lab", "electron", "neutron", "launch", "space"],
-    "subreddits": ["RocketLab", "space", "SpaceXLounge"],
+    "keywords": [
+      "rocket lab",
+      "electron",
+      "neutron",
+      "launch",
+      "space"
+    ],
+    "subreddits": [
+      "RocketLab",
+      "space",
+      "SpaceXLounge"
+    ],
     "materiality": "Launch cadence and Neutron updates concentrate space retail attention.",
-    "materiality_score": 72
+    "materiality_score": 72,
+    "market_cap_tier": "Small-Cap",
+    "domain": "rocketlabusa.com"
   },
   {
     "ticker": "NBIS",
     "company": "Nebius Group",
     "category": "AI",
-    "keywords": ["nebius", "ai cloud", "gpu", "data center", "inference"],
-    "subreddits": ["MachineLearning", "LocalLLaMA", "stocks"],
+    "keywords": [
+      "nebius",
+      "ai cloud",
+      "gpu",
+      "data center",
+      "inference"
+    ],
+    "subreddits": [
+      "MachineLearning",
+      "LocalLLaMA",
+      "stocks"
+    ],
     "materiality": "AI infra capacity chatter is a leading retail narrative for GPU cloud.",
-    "materiality_score": 74
+    "materiality_score": 74,
+    "market_cap_tier": "Small-Cap",
+    "domain": "nebius.com"
   },
   {
     "ticker": "HIMS",
     "company": "Hims & Hers Health",
     "category": "Consumer Tech",
-    "keywords": ["hims", "hers", "weight loss", "glp-1", "telehealth", "hair loss"],
-    "subreddits": ["Hims", "PapillonReelTalk", "trt"],
+    "keywords": [
+      "hims",
+      "hers",
+      "weight loss",
+      "glp-1",
+      "telehealth",
+      "hair loss"
+    ],
+    "subreddits": [
+      "Hims",
+      "PapillonReelTalk",
+      "trt"
+    ],
     "materiality": "GLP-1 and telehealth acquisition chatter concentrate growth narratives.",
-    "materiality_score": 81
+    "materiality_score": 81,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "forhims.com"
+  },
+  {
+    "ticker": "FIGS",
+    "company": "FIGS",
+    "category": "Apparel & Footwear",
+    "keywords": [
+      "figs scrubs",
+      "figs",
+      "nursing scrubs",
+      "healthcare apparel"
+    ],
+    "subreddits": [
+      "nursing",
+      "Residency",
+      "Scrubs"
+    ],
+    "materiality": "Scrub brand heat among clinicians shows up in fit, drop, and restock chatter.",
+    "materiality_score": 70,
+    "market_cap_tier": "Small-Cap",
+    "domain": "wearfigs.com"
+  },
+  {
+    "ticker": "BIRD",
+    "company": "Allbirds",
+    "category": "Apparel & Footwear",
+    "keywords": [
+      "allbirds",
+      "tree runners",
+      "wool runners",
+      "sustainable shoes"
+    ],
+    "subreddits": [
+      "BuyItForLife",
+      "frugalmalefashion",
+      "sneakers"
+    ],
+    "materiality": "Sustainable footwear demand and restock chatter track brand relevance.",
+    "materiality_score": 58,
+    "market_cap_tier": "Penny / Micro-Cap",
+    "domain": "allbirds.com"
+  },
+  {
+    "ticker": "REAL",
+    "company": "The RealReal",
+    "category": "Home & Retail",
+    "keywords": [
+      "the realreal",
+      "luxury resale",
+      "consignment",
+      "authenticated"
+    ],
+    "subreddits": [
+      "RepLadies",
+      "femalefashionadvice",
+      "FrugalFemaleFashion"
+    ],
+    "materiality": "Luxury resale traffic and authentication chatter track GMV momentum.",
+    "materiality_score": 66,
+    "market_cap_tier": "Small-Cap",
+    "domain": "therealreal.com"
+  },
+  {
+    "ticker": "THUP",
+    "company": "Thumzup Media",
+    "category": "Consumer Tech",
+    "keywords": [
+      "thumzup",
+      "social advertising",
+      "influencer payout",
+      "creator ads"
+    ],
+    "subreddits": [
+      "socialmedia",
+      "marketing",
+      "entrepreneur"
+    ],
+    "materiality": "Creator-ad product chatter is an early retail narrative for the platform.",
+    "materiality_score": 55,
+    "market_cap_tier": "Penny / Micro-Cap",
+    "domain": "thumzup.com"
+  },
+  {
+    "ticker": "COOK",
+    "company": "Traeger",
+    "category": "Home & Retail",
+    "keywords": [
+      "traeger",
+      "pellet grill",
+      "wood fired",
+      "traeger recipes"
+    ],
+    "subreddits": [
+      "Traeger",
+      "smoking",
+      "BBQ"
+    ],
+    "materiality": "Grill ownership and recipe content concentrate outdoor-cooking demand.",
+    "materiality_score": 63,
+    "market_cap_tier": "Small-Cap",
+    "domain": "traeger.com"
+  },
+  {
+    "ticker": "LUNR",
+    "company": "Intuitive Machines",
+    "category": "Space",
+    "keywords": [
+      "intuitive machines",
+      "lunr",
+      "lunar lander",
+      "moon mission"
+    ],
+    "subreddits": [
+      "space",
+      "SpaceXLounge",
+      "stocks"
+    ],
+    "materiality": "Lunar mission milestones drive retail space conviction ahead of parity.",
+    "materiality_score": 67,
+    "market_cap_tier": "Small-Cap",
+    "domain": "intuitivemachines.com"
+  },
+  {
+    "ticker": "SOUN",
+    "company": "SoundHound AI",
+    "category": "AI",
+    "keywords": [
+      "soundhound",
+      "voice ai",
+      "speech recognition",
+      "automotive voice"
+    ],
+    "subreddits": [
+      "MachineLearning",
+      "singularity",
+      "stocks"
+    ],
+    "materiality": "Voice-AI demos and auto partnerships concentrate consumer-tech retail buzz.",
+    "materiality_score": 69,
+    "market_cap_tier": "Small-Cap",
+    "domain": "soundhound.com"
   }
 ]

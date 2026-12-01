@@ -18,7 +18,7 @@ export function MetricHelpLabel({ label, help, helpTitle, className }: MetricHel
     const title = (label && label.trim()) || helpTitle || "About this metric";
 
     return (
-        <span className={cx("inline-flex items-center gap-1", className)}>
+        <span className={cx("inline-flex items-center gap-1 text-secondary", className)}>
             {label ? <span>{label}</span> : null}
             <Tooltip title={title} description={help} placement="top">
                 <TooltipTrigger

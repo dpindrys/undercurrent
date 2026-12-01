@@ -1,12 +1,20 @@
 import { DEMAND_SIGNAL_CATALOG } from "@/src/data/demand-signals";
 import { getProfileForTicker } from "@/src/data/profiles";
-import type { ConsumerSectorId, SocialReceipt, Stock } from "@/src/types/stock";
+import type {
+    ConsumerSectorId,
+    MarketCapTier,
+    SocialReceipt,
+    SocialSources,
+    Stock,
+} from "@/src/types/stock";
 
 export interface LiveTickerRow {
     ticker: string;
     company: string;
     category: string;
     materiality_score: number;
+    market_cap_tier?: string | null;
+    domain?: string | null;
     keywords?: string[] | null;
     subreddits?: string[] | null;
     materiality?: string | null;
@@ -19,6 +27,8 @@ export interface LiveSignalRow {
     current_price?: number | null;
     social_velocity: number;
     demand_conviction: number;
+    investor_chatter_score?: number | null;
+    social_sources?: SocialSources | null;
     breadth: number;
     volume_surge: number;
     parity_score: number;
@@ -27,7 +37,15 @@ export interface LiveSignalRow {
     insider_summary: string | null;
     dark_pool_summary?: string | null;
     options_summary?: string | null;
-    sparkline_data?: { price?: number[]; social_velocity?: number[]; current_price?: number } | null;
+    sparkline_data?: {
+        price?: number[];
+        social_velocity?: number[];
+        current_price?: number;
+        investor_chatter_score?: number;
+        social_video_score?: number;
+        social_sources?: SocialSources;
+        updated_at?: string;
+    } | null;
     tickers?: LiveTickerRow | LiveTickerRow[] | null;
 }
 
@@ -36,6 +54,45 @@ function resolveCurrentPrice(signal: LiveSignalRow): number | undefined {
     if (Number.isFinite(fromColumn) && fromColumn > 0) return fromColumn;
     const fromSpark = Number(signal.sparkline_data?.current_price);
     if (Number.isFinite(fromSpark) && fromSpark > 0) return fromSpark;
+    return undefined;
+}
+
+function resolveInvestorChatter(signal: LiveSignalRow): number {
+    const fromColumn = Number(signal.investor_chatter_score);
+    if (Number.isFinite(fromColumn)) return clampScore(fromColumn);
+    const fromSpark = Number(signal.sparkline_data?.investor_chatter_score);
+    if (Number.isFinite(fromSpark)) return clampScore(fromSpark);
+    return 0;
+}
+
+function asCount(value: unknown): number {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
+function resolveSocialSources(signal: LiveSignalRow): SocialSources {
+    const raw = signal.social_sources ?? signal.sparkline_data?.social_sources ?? null;
+    return {
+        reddit: asCount(raw?.reddit),
+        tiktok: asCount(raw?.tiktok),
+        instagram: asCount(raw?.instagram),
+        facebook: asCount(raw?.facebook),
+        investor_subs: asCount(raw?.investor_subs),
+        trends: asCount(raw?.trends),
+    };
+}
+
+function resolveMarketCapTier(raw: string | null | undefined): MarketCapTier {
+    if (raw === "Penny / Micro-Cap") return "Penny / Micro-Cap";
+    if (raw === "Small-Cap") return "Small-Cap";
+    if (raw === "Large-Cap") return "Large-Cap";
+    if (raw === "Mid-Cap" || raw === "Mid/Large-Cap") return "Mid-Cap";
+    return "Mid-Cap";
+}
+
+function resolveUpdatedAt(signal: LiveSignalRow): string | undefined {
+    const fromSpark = signal.sparkline_data?.updated_at;
+    if (typeof fromSpark === "string" && fromSpark.trim()) return fromSpark.trim();
     return undefined;
 }
 
@@ -63,8 +120,8 @@ const CATEGORY_TO_SECTOR: Record<string, ConsumerSectorId> = {
     "Gaming & Media": "gaming-media",
     "Consumer Tech": "consumer-tech",
     "Home & Retail": "home-retail",
-    Space: "consumer-tech",
-    AI: "consumer-tech",
+    Space: "ai-space",
+    AI: "ai-space",
 };
 
 function clampScore(value: number): number {
@@ -96,13 +153,16 @@ export function mapLiveSignalToStock(signal: LiveSignalRow, receipts: LiveReceip
     const volumeSurge = clampScore(Number(signal.volume_surge) || 0);
     const parityScore = clampScore(Number(signal.parity_score) || 0);
     const alphaGapScore = clampScore(Number(signal.alpha_gap_score) || 0);
+    const investorChatterScore = resolveInvestorChatter(signal);
+    const socialSources = resolveSocialSources(signal);
     const materiality = clampScore(Number(tickerMeta.materiality_score) || mock?.parityScore || 50);
     const hasInsiderBuy = Boolean(signal.has_insider_buy);
 
     const socialReceipts: SocialReceipt[] = receipts.map((receipt) => ({
         signal: receipt.signal_type || "Social Signal",
-        source: receipt.source || "Reddit",
-        quote: receipt.quote_text,
+        source: (receipt.source || "Reddit").trim() || "Reddit",
+        // Preserve empty strings so the card can show a clean fallback under the source.
+        quote: String(receipt.quote_text ?? "").trim(),
         url: receipt.url || undefined,
     }));
 
@@ -120,19 +180,26 @@ export function mapLiveSignalToStock(signal: LiveSignalRow, receipts: LiveReceip
             "Buzz can fade faster than fundamentals if virality cools",
         ];
 
+    const keywords = Array.isArray(tickerMeta.keywords)
+        ? tickerMeta.keywords.map((k) => String(k).trim()).filter(Boolean)
+        : mock?.keywords;
+
     return {
         ticker: tickerMeta.ticker,
         name: tickerMeta.company || mock?.name || tickerMeta.ticker,
         sectorId,
+        marketCapTier: resolveMarketCapTier(tickerMeta.market_cap_tier),
+        domain: tickerMeta.domain?.trim() || undefined,
         parityScore,
         alphaGapScore,
         priceChange30d: Number(signal.price_change_30d) || 0,
         currentPrice: resolveCurrentPrice(signal),
+        investorChatterScore,
+        socialSources,
+        keywords,
         demandSignals,
-        socialReceipts:
-            socialReceipts.length > 0
-                ? socialReceipts
-                : mock?.socialReceipts ?? [],
+        // Live path: only real fetched receipts — never invent placeholder proof copy.
+        socialReceipts,
         parityRisks,
         relatedStocks,
         priceRunUp,
@@ -150,6 +217,7 @@ export function mapLiveSignalToStock(signal: LiveSignalRow, receipts: LiveReceip
             optionsSummary: signal.options_summary ?? null,
         },
         sparklineData: signal.sparkline_data ?? null,
+        updatedAt: resolveUpdatedAt(signal),
         signalDate: signal.signal_date,
         isLive: true,
     };

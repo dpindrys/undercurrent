@@ -6,15 +6,20 @@ import { defaultLensId, lenses, lensesById } from "@/src/data";
 import { useSocialSignals } from "@/hooks/useSocialSignals";
 import { AppShell, type AppNavId } from "@/src/components/layout/AppShell";
 import { MarketUndercurrentsHeader } from "@/src/components/explore/MarketUndercurrentsHeader";
-import { SignalsPanel } from "@/src/components/explore/SignalsPanel";
 import { StockDetailPanel } from "@/src/components/explore/StockDetailPanel";
+import { StockUniverseTable } from "@/src/components/explore/StockUniverseTable";
 import { StrategyCards } from "@/src/components/explore/StrategyCards";
 import { WatchlistPanel } from "@/src/components/explore/WatchlistPanel";
+import {
+    DEFAULT_DEMAND_THRESHOLD,
+    DEFAULT_PRICE_THRESHOLD_PCT,
+} from "@/src/lib/quadrants";
+import { filterStocksByTickers, selectTopByOpportunity, TOP_OPPORTUNITY_COUNT } from "@/src/lib/topMovers";
 import type { SectorFilterId } from "@/src/types/sector";
 
 const BubbleChart = dynamic(() => import("@/src/components/explore/BubbleChart").then((mod) => mod.BubbleChart), {
     ssr: false,
-    loading: () => <div className="h-[420px] animate-pulse rounded-xl bg-secondary" />,
+    loading: () => <div className="h-[420px] w-full min-w-0 animate-pulse rounded-xl bg-secondary" />,
 });
 
 export function ExplorePage() {
@@ -23,15 +28,38 @@ export function ExplorePage() {
     const [selectedLensId, setSelectedLensId] = useState(defaultLensId);
     const [selectedTicker, setSelectedTicker] = useState("ELF");
     const [isPanelOpen, setIsPanelOpen] = useState(true);
+    const [checkedTickers, setCheckedTickers] = useState<string[]>([]);
+    const [top6Seeded, setTop6Seeded] = useState(false);
 
+    /** Full universe — sector filtering is table-local so chart checkboxes stay stable. */
     const { stocks, stocksByTicker, signalDate, isLoading, isLive, error, liveTickerCount } =
-        useSocialSignals(selectedSectorId);
+        useSocialSignals("all");
 
     const selectedLens = lensesById[selectedLensId];
+    const demandThreshold = DEFAULT_DEMAND_THRESHOLD;
+    const priceThresholdPct = DEFAULT_PRICE_THRESHOLD_PCT;
+
+    const top6 = useMemo(
+        () => selectTopByOpportunity(stocks, TOP_OPPORTUNITY_COUNT),
+        [stocks],
+    );
+
+    /** Initial state: never empty — seed Top 6 by Opportunity Score once stocks load. */
+    useEffect(() => {
+        if (top6Seeded || top6.length === 0) return;
+        setCheckedTickers(top6.map((s) => s.ticker));
+        setTop6Seeded(true);
+        if (!stocks.some((s) => s.ticker === selectedTicker)) {
+            setSelectedTicker(top6[0].ticker);
+        }
+    }, [top6, top6Seeded, stocks, selectedTicker]);
+
+    const plottedStocks = useMemo(
+        () => filterStocksByTickers(stocks, checkedTickers),
+        [stocks, checkedTickers],
+    );
+
     const selectedStock = stocksByTicker[selectedTicker] ?? stocks[0];
-    const chartSelectedTicker = stocks.some((stock) => stock.ticker === selectedTicker)
-        ? selectedTicker
-        : (stocks[0]?.ticker ?? "");
 
     useEffect(() => {
         if (!stocks.length) return;
@@ -49,7 +77,6 @@ export function ExplorePage() {
 
     const handleSectorChange = useCallback((sectorId: SectorFilterId) => {
         setSelectedSectorId(sectorId);
-        setIsPanelOpen(true);
     }, []);
 
     const handleLensChange = useCallback((lensId: string) => {
@@ -62,6 +89,22 @@ export function ExplorePage() {
         setIsPanelOpen(true);
     }, []);
 
+    const handleToggleChecked = useCallback((ticker: string) => {
+        const upper = ticker.toUpperCase();
+        setCheckedTickers((prev) => {
+            if (prev.some((t) => t.toUpperCase() === upper)) {
+                return prev.filter((t) => t.toUpperCase() !== upper);
+            }
+            return [...prev, upper];
+        });
+    }, []);
+
+    const handleResetTop6 = useCallback(() => {
+        const next = selectTopByOpportunity(stocks, TOP_OPPORTUNITY_COUNT).map((s) => s.ticker);
+        setCheckedTickers(next);
+        if (next[0]) setSelectedTicker(next[0]);
+    }, [stocks]);
+
     return (
         <AppShell activeNav={activeNav} onNavigate={setActiveNav}>
             <main className="min-w-0 flex-1 overflow-y-auto p-6">
@@ -71,7 +114,7 @@ export function ExplorePage() {
                 {activeNav === "Watchlist" ? (
                     <WatchlistPanel
                         stocks={stocks}
-                        selectedTicker={chartSelectedTicker}
+                        selectedTicker={selectedTicker}
                         onStockSelect={handleStockSelect}
                         signalDate={signalDate}
                         isLive={isLive}
@@ -79,7 +122,7 @@ export function ExplorePage() {
                     />
                 ) : (
                     <>
-                        <div className="mb-8">
+                        <div className="mb-6">
                             <StrategyCards
                                 strategies={lenses}
                                 selectedStrategyId={selectedLensId}
@@ -87,18 +130,32 @@ export function ExplorePage() {
                             />
                         </div>
 
-                        <div className="space-y-8">
-                            <BubbleChart
-                                stocks={stocks}
-                                strategy={selectedLens}
-                                selectedTicker={chartSelectedTicker}
-                                onStockSelect={handleStockSelect}
-                                title={selectedLens.name}
-                                selectedSectorId={selectedSectorId}
-                                onSectorChange={handleSectorChange}
-                            />
+                        {/* Split-pane Decision Workspace: table | sticky matrix */}
+                        <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+                            <div className="order-2 flex min-h-[480px] min-w-0 flex-1 flex-col lg:order-1 lg:max-h-[calc(100vh-8rem)]">
+                                <StockUniverseTable
+                                    stocks={stocks}
+                                    checkedTickers={checkedTickers}
+                                    onToggleChecked={handleToggleChecked}
+                                    selectedTicker={selectedTicker}
+                                    onStockSelect={handleStockSelect}
+                                    selectedSectorId={selectedSectorId}
+                                    onSectorChange={handleSectorChange}
+                                    onResetTop6={handleResetTop6}
+                                    demandThreshold={demandThreshold}
+                                    priceThresholdPct={priceThresholdPct}
+                                />
+                            </div>
 
-                            <SignalsPanel strategy={selectedLens} />
+                            <div className="order-1 w-full shrink-0 lg:order-2 lg:sticky lg:top-6 lg:w-[min(100%,440px)] xl:w-[480px]">
+                                <BubbleChart
+                                    stocks={plottedStocks}
+                                    selectedTicker={selectedTicker}
+                                    onStockSelect={handleStockSelect}
+                                    demandThreshold={demandThreshold}
+                                    priceThresholdPct={priceThresholdPct}
+                                />
+                            </div>
                         </div>
                     </>
                 )}
@@ -110,6 +167,8 @@ export function ExplorePage() {
                     strategy={selectedLens}
                     onClose={() => setIsPanelOpen(false)}
                     onRelatedStockSelect={handleStockSelect}
+                    demandThreshold={demandThreshold}
+                    priceThresholdPct={priceThresholdPct}
                 />
             )}
         </AppShell>

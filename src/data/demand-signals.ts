@@ -8,6 +8,7 @@ export const DEMAND_SIGNAL_CATALOG: Record<ConsumerSectorId, DemandSignalTag[]> 
     "restaurants-beverage": ["Long Lines / Traffic", "Menu Hack Viral", "Repeat Visits"],
     "gaming-media": ["Paid Upgrade", "Viral Feature", "Daily Engagement"],
     "consumer-tech": ["Paid Upgrade", "Viral Feature", "Daily Engagement"],
+    "ai-space": ["Paid Upgrade", "Viral Feature", "Daily Engagement"],
 };
 
 /** Healthcare / B2B catalog reserved for future verticals. */

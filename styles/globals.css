@@ -39,6 +39,38 @@ body {
     font-kerning: normal;
 }
 
+/* Interactive controls should always show a pointer cursor. */
+a,
+button,
+label,
+summary,
+select,
+[role="button"],
+[role="link"],
+[role="tab"],
+[role="menuitem"],
+[role="option"],
+[role="checkbox"],
+[role="radio"],
+[role="switch"],
+input[type="button"],
+input[type="submit"],
+input[type="reset"],
+input[type="checkbox"],
+input[type="radio"],
+input[type="file"] {
+    cursor: pointer;
+}
+
+a:disabled,
+button:disabled,
+select:disabled,
+input:disabled,
+[aria-disabled="true"],
+[disabled] {
+    cursor: not-allowed;
+}
+
 /* Hide the default expand arrow on Safari.  */
 details summary::-webkit-details-marker {
     display: none;

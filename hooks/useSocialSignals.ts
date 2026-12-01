@@ -11,6 +11,8 @@ export interface UseSocialSignalsResult {
     stocks: Stock[];
     stocksByTicker: Record<string, Stock>;
     signalDate: string | null;
+    /** Latest pipeline write timestamp (ISO), when available. */
+    lastUpdatedAt: string | null;
     isLoading: boolean;
     isLive: boolean;
     error: string | null;
@@ -51,6 +53,34 @@ const SIGNAL_SELECT_BASE = `
               company,
               category,
               materiality_score,
+              market_cap_tier,
+              domain,
+              keywords,
+              subreddits,
+              materiality
+            )
+          `;
+
+const SIGNAL_SELECT_BASE_NO_TIER = `
+            signal_date,
+            ticker,
+            price_change_30d,
+            social_velocity,
+            demand_conviction,
+            breadth,
+            volume_surge,
+            parity_score,
+            alpha_gap_score,
+            has_insider_buy,
+            insider_summary,
+            dark_pool_summary,
+            options_summary,
+            sparkline_data,
+            tickers (
+              ticker,
+              company,
+              category,
+              materiality_score,
               keywords,
               subreddits,
               materiality
@@ -61,22 +91,36 @@ async function fetchSignalsForDate(
     client: NonNullable<ReturnType<typeof createBrowserSupabaseClient>>,
     signalDate: string,
 ) {
-    // Prefer current_price column when present; fall back if schema hasn't been upgraded yet.
-    const withPrice = await client
-        .from("daily_signals")
-        .select(`current_price, ${SIGNAL_SELECT_BASE}`)
-        .eq("signal_date", signalDate);
+    // Prefer optional columns when present; fall back if schema hasn't been upgraded yet.
+    // investor_chatter_score + social_sources also live in sparkline_data as durable fallbacks.
+    const selectAttempts = [
+        `current_price, investor_chatter_score, social_sources, ${SIGNAL_SELECT_BASE}`,
+        `current_price, investor_chatter_score, ${SIGNAL_SELECT_BASE}`,
+        `current_price, ${SIGNAL_SELECT_BASE}`,
+        SIGNAL_SELECT_BASE,
+        `current_price, investor_chatter_score, social_sources, ${SIGNAL_SELECT_BASE_NO_TIER}`,
+        `current_price, ${SIGNAL_SELECT_BASE_NO_TIER}`,
+        SIGNAL_SELECT_BASE_NO_TIER,
+    ];
 
-    if (!withPrice.error) {
-        return (withPrice.data ?? []) as LiveSignalRow[];
+    let lastError: { message?: string } | null = null;
+    for (const select of selectAttempts) {
+        const result = await client.from("daily_signals").select(select).eq("signal_date", signalDate);
+        if (!result.error) {
+            return (result.data ?? []) as unknown as LiveSignalRow[];
+        }
+        lastError = result.error;
+        const message = result.error.message?.toLowerCase() ?? "";
+        const missingOptional =
+            message.includes("current_price") ||
+            message.includes("investor_chatter_score") ||
+            message.includes("social_sources") ||
+            message.includes("market_cap_tier") ||
+            message.includes("domain");
+        if (!missingOptional) throw result.error;
     }
 
-    const message = withPrice.error.message?.toLowerCase() ?? "";
-    if (!message.includes("current_price")) throw withPrice.error;
-
-    const fallback = await client.from("daily_signals").select(SIGNAL_SELECT_BASE).eq("signal_date", signalDate);
-    if (fallback.error) throw fallback.error;
-    return (fallback.data ?? []) as LiveSignalRow[];
+    throw lastError ?? new Error("Failed to load daily_signals");
 }
 
 async function fetchReceiptsForDate(
@@ -173,10 +217,21 @@ export function useSocialSignals(sectorId: SectorFilterId = "all"): UseSocialSig
         [stocks],
     );
 
+    const lastUpdatedAt = useMemo(() => {
+        let latest: string | null = null;
+        for (const stock of liveStocks) {
+            const stamp = stock.updatedAt ?? stock.sparklineData?.updated_at;
+            if (!stamp) continue;
+            if (!latest || stamp > latest) latest = stamp;
+        }
+        return latest;
+    }, [liveStocks]);
+
     return {
         stocks,
         stocksByTicker: byTicker,
         signalDate,
+        lastUpdatedAt,
         isLoading,
         isLive: liveStocks.length > 0,
         error,

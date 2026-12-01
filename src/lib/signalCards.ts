@@ -1,0 +1,422 @@
+import type {
+    Stock,
+    SocialReceipt,
+    SocialSources,
+    MarketCapTier,
+    PlatformFilterId,
+    ConsumerSectorId,
+} from "@/src/types/stock";
+import {
+    investorChatterLabel,
+    investorChatterLevel,
+    isInvestorBuzzReceipt,
+    type InvestorChatterLevel,
+} from "@/src/types/stock";
+import { sectors } from "@/src/data/sectors";
+import { resolveTickerDomain } from "@/src/data/tickerDomains";
+
+export type SpectrumBand = "unpriced" | "catching-on" | "priced-in";
+
+export type SourcePill = "Reddit" | "TikTok" | "Instagram" | "Facebook" | "Trends";
+
+export interface SignalCardModel {
+    ticker: string;
+    company: string;
+    sectorId: string;
+    sectorLabel: string;
+    currentPrice?: number;
+    priceChange30d: number;
+    /** Baseline Buying Buzz from the full multi-platform blend. */
+    buyingBuzz: number;
+    pricedInPct: number;
+    band: SpectrumBand;
+    bandLabel: string;
+    editorialSummary: string;
+    featuredReceipt: SocialReceipt | null;
+    receipts: SocialReceipt[];
+    keywords: string[];
+    sharePath: string;
+    sourcePills: SourcePill[];
+    socialSources: SocialSources;
+    investorChatterScore: number;
+    investorChatterLevel: InvestorChatterLevel;
+    investorChatterLabel: string;
+    marketCapTier: MarketCapTier;
+    /** Pipeline parity (0–100); used when re-scoring spectrum after channel filters. */
+    parityScore: number;
+    /** Consumer brand domain for logo lookup (e.g. hoka.com). */
+    domain?: string;
+}
+
+function emptySocialSources(): SocialSources {
+    return { reddit: 0, tiktok: 0, instagram: 0, facebook: 0, investor_subs: 0, trends: 0 };
+}
+
+export function buildSourcePills(sources: SocialSources | undefined | null): SourcePill[] {
+    const s = sources ?? emptySocialSources();
+    const pills: SourcePill[] = [];
+    if (s.reddit > 0) pills.push("Reddit");
+    if (s.tiktok > 0) pills.push("TikTok");
+    if (s.instagram > 0) pills.push("Instagram");
+    if (s.facebook > 0) pills.push("Facebook");
+    if ((s.trends ?? 0) > 0) pills.push("Trends");
+    return pills;
+}
+
+const COMPLAINT_RE =
+    /\b(issue|horrid|broken|fake|fakes|defect|customer service|refund|scam|lawsuit)\b/i;
+
+export function computeBuyingBuzz(stock: Pick<Stock, "socialVelocity" | "scarcityIntent">): number {
+    return Math.round(
+        Math.min(100, Math.max(0, stock.socialVelocity * 0.6 + stock.scarcityIntent * 0.4)),
+    );
+}
+
+function clampScore(value: number): number {
+    return Math.min(100, Math.max(0, Math.round(value)));
+}
+
+/** 0–100 contribution for one consumer channel from raw hit counts. */
+export function platformHitScore(sources: SocialSources, platform: PlatformFilterId): number {
+    switch (platform) {
+        case "Reddit":
+            return clampScore((sources.reddit || 0) * 3.5);
+        case "TikTok":
+            return clampScore((sources.tiktok || 0) * 10);
+        case "Instagram":
+            return clampScore((sources.instagram || 0) * 10);
+        case "Google Search":
+            return (sources.trends ?? 0) > 0 ? 70 : 0;
+    }
+}
+
+/**
+ * Buying Buzz from the currently selected Signal Source pills.
+ * Empty selection (= All Sources) returns the pipeline baseline `fallbackBuzz`.
+ */
+export function computeChannelBuyingBuzz(
+    sources: SocialSources,
+    selected: PlatformFilterId[],
+    fallbackBuzz: number,
+): number {
+    if (selected.length === 0) return fallbackBuzz;
+    const scores = selected.map((platform) => platformHitScore(sources, platform));
+    const avg = scores.reduce((sum, value) => sum + value, 0) / scores.length;
+    return clampScore(avg);
+}
+
+/**
+ * 0–30 Unpriced · 31–70 Catching On · 71–100 Priced In
+ * Blends parity, recent price appreciation, finance-subreddit crowding, and
+ * Buying Buzz (high buzz vs quiet price pulls toward Unpriced).
+ */
+export function computePricedInPct(
+    stock: Pick<Stock, "parityScore" | "priceChange30d" | "investorChatterScore">,
+    buyingBuzz: number,
+): number {
+    const pricePct = (stock.priceChange30d ?? 0) * 100;
+    const investor = Math.min(100, Math.max(0, stock.investorChatterScore ?? 0));
+    const unpricedPressure = Math.max(0, buyingBuzz - Math.max(0, pricePct)) * 0.35;
+    const raw =
+        stock.parityScore * 0.4 +
+        Math.max(0, pricePct + 5) * 1.15 +
+        investor * 0.32 -
+        unpricedPressure;
+    return clampScore(raw);
+}
+
+export function receiptMatchesPlatform(
+    receipt: SocialReceipt,
+    platform: PlatformFilterId,
+): boolean {
+    const source = (receipt.source || "").trim().toLowerCase();
+    switch (platform) {
+        case "Reddit":
+            return source === "reddit" || source.startsWith("r/");
+        case "TikTok":
+            return source.includes("tiktok");
+        case "Instagram":
+            return source.includes("instagram");
+        case "Google Search":
+            return (
+                source.includes("google") ||
+                source.includes("trends") ||
+                source.includes("search")
+            );
+    }
+}
+
+export function filterReceiptsForPlatforms(
+    receipts: SocialReceipt[],
+    selected: PlatformFilterId[],
+): SocialReceipt[] {
+    if (selected.length === 0) return receipts;
+    return receipts.filter((receipt) =>
+        selected.some((platform) => receiptMatchesPlatform(receipt, platform)),
+    );
+}
+
+function platformFallbackReceipt(platforms: PlatformFilterId[]): SocialReceipt {
+    const labels =
+        platforms.length === 1
+            ? platforms[0]
+            : platforms.length === 2
+              ? `${platforms[0]} or ${platforms[1]}`
+              : `${platforms.slice(0, -1).join(", ")}, or ${platforms[platforms.length - 1]}`;
+    return {
+        signal: "Channel Summary",
+        source: platforms.length === 1 ? platforms[0] : "Selected sources",
+        quote: `No live consumer receipt from ${labels} for this signal date yet.`,
+    };
+}
+
+/**
+ * Re-score Buying Buzz / spectrum and swap the featured quote for the active
+ * Signal Source selection. Does not hide cards — empty selection = All Sources.
+ */
+export function projectCardForPlatforms(
+    card: SignalCardModel,
+    selected: PlatformFilterId[],
+): SignalCardModel {
+    if (selected.length === 0) {
+        return {
+            ...card,
+            featuredReceipt: card.receipts[0] ?? null,
+        };
+    }
+
+    const buyingBuzz = computeChannelBuyingBuzz(
+        card.socialSources,
+        selected,
+        card.buyingBuzz,
+    );
+    const pricedInPct = computePricedInPct(
+        {
+            parityScore: card.parityScore,
+            priceChange30d: card.priceChange30d / 100,
+            investorChatterScore: card.investorChatterScore,
+        },
+        buyingBuzz,
+    );
+    const band = spectrumBand(pricedInPct);
+    const channelReceipts = filterReceiptsForPlatforms(card.receipts, selected);
+    const featuredReceipt =
+        channelReceipts[0] ?? platformFallbackReceipt(selected);
+
+    return {
+        ...card,
+        buyingBuzz,
+        pricedInPct,
+        band,
+        bandLabel: spectrumBandLabel(band),
+        editorialSummary: buildEditorialSummary(
+            {
+                name: card.company,
+                priceChange30d: card.priceChange30d / 100,
+                parityScore: card.parityScore,
+            },
+            buyingBuzz,
+        ),
+        featuredReceipt,
+        receipts: channelReceipts,
+        sourcePills: buildSourcePills(card.socialSources).filter((pill) => {
+            if (pill === "Trends") return selected.includes("Google Search");
+            if (pill === "Facebook") return false;
+            return selected.includes(pill as PlatformFilterId);
+        }),
+    };
+}
+
+export function spectrumBand(pricedInPct: number): SpectrumBand {
+    if (pricedInPct <= 30) return "unpriced";
+    if (pricedInPct <= 70) return "catching-on";
+    return "priced-in";
+}
+
+export function spectrumBandLabel(band: SpectrumBand): string {
+    switch (band) {
+        case "unpriced":
+            return "Unpriced Buzz";
+        case "catching-on":
+            return "Catching On";
+        case "priced-in":
+            return "Priced In";
+    }
+}
+
+export type BuyingBuzzTier = "viral-surge" | "rising-fast" | "steady" | "quiet";
+
+export function buyingBuzzTier(score: number): BuyingBuzzTier {
+    if (score >= 80) return "viral-surge";
+    if (score >= 55) return "rising-fast";
+    if (score >= 30) return "steady";
+    return "quiet";
+}
+
+export function buyingBuzzTierLabel(tier: BuyingBuzzTier): string {
+    switch (tier) {
+        case "viral-surge":
+            return "Viral Surge";
+        case "rising-fast":
+            return "Rising Fast";
+        case "steady":
+            return "Steady";
+        case "quiet":
+            return "Quiet";
+    }
+}
+
+export function buyingBuzzTierHint(tier: BuyingBuzzTier): string {
+    switch (tier) {
+        case "viral-surge":
+            return "Top 10% consumer acceleration";
+        case "rising-fast":
+            return "Above-average chatter & search growth";
+        case "steady":
+            return "Normal baseline activity";
+        case "quiet":
+            return "Low recent buying chatter";
+    }
+}
+
+/** Shared plain-English explanation for Buying Buzz (0–100). */
+export const BUYING_BUZZ_TOOLTIP =
+    "Combines 14-day Reddit & social mention acceleration with active buying intent relative to all 53 tracked brands.";
+
+/** Punchy 14–18 word card summary — short enough to avoid mid-word truncation. */
+export function buildEditorialSummary(
+    stock: Pick<Stock, "name" | "priceChange30d" | "parityScore">,
+    buyingBuzz: number,
+): string {
+    const pricePct = (stock.priceChange30d ?? 0) * 100;
+    const move = `${pricePct >= 0 ? "+" : ""}${pricePct.toFixed(1)}%`;
+    const brand = stock.name || "This brand";
+
+    if (buyingBuzz >= 65 && pricePct < 5) {
+        return `${brand} buzz is heating up while shares stay quiet at ${move} over 30 days.`;
+    }
+    if (buyingBuzz >= 55 && pricePct >= 5 && pricePct < 20) {
+        return `${brand} buying buzz is solid as the stock starts responding (${move} over 30 days).`;
+    }
+    if (buyingBuzz < 40 && pricePct >= 15) {
+        return `${brand} already ran ${move} over 30 days while measured buying buzz stays modest.`;
+    }
+    if (buyingBuzz >= 40 && pricePct >= 20) {
+        return `${brand} couples strong consumer interest with a ${move} move — much of the buzz looks priced in.`;
+    }
+    if (stock.parityScore >= 70) {
+        return `${brand} already draws elevated market attention versus today's ${buyingBuzz}/100 buying buzz.`;
+    }
+    return `${brand} sits at ${buyingBuzz}/100 buying buzz with a ${move} move over 30 days.`;
+}
+
+function isComplaintReceipt(receipt: SocialReceipt): boolean {
+    return COMPLAINT_RE.test(receipt.quote) || COMPLAINT_RE.test(receipt.signal);
+}
+
+export function mapStockToSignalCard(stock: Stock): SignalCardModel {
+    const buyingBuzz = computeBuyingBuzz(stock);
+    const pricedInPct = computePricedInPct(stock, buyingBuzz);
+    const band = spectrumBand(pricedInPct);
+    const receipts = (stock.socialReceipts ?? [])
+        .map((r) => ({
+            ...r,
+            quote: (r.quote ?? "").trim(),
+            source: (r.source ?? "").trim() || "Reddit",
+        }))
+        .filter(
+            (r) =>
+                (r.quote.length > 0 || r.source.length > 0) &&
+                !isComplaintReceipt(r) &&
+                !isInvestorBuzzReceipt(r),
+        );
+    const sectorLabel = sectors.find((s) => s.id === stock.sectorId)?.name ?? "Consumer";
+    const socialSources = stock.socialSources ?? emptySocialSources();
+    const chatterLevel = investorChatterLevel(stock.investorChatterScore);
+
+    return {
+        ticker: stock.ticker,
+        company: stock.name,
+        sectorId: stock.sectorId,
+        sectorLabel,
+        currentPrice: stock.currentPrice,
+        priceChange30d: (stock.priceChange30d ?? 0) * 100,
+        buyingBuzz,
+        pricedInPct,
+        band,
+        bandLabel: spectrumBandLabel(band),
+        editorialSummary: buildEditorialSummary(stock, buyingBuzz),
+        featuredReceipt: receipts[0] ?? null,
+        receipts,
+        keywords: stock.keywords ?? [],
+        sharePath: `/check/${stock.ticker}`,
+        sourcePills: buildSourcePills(socialSources),
+        socialSources,
+        investorChatterScore: stock.investorChatterScore ?? 0,
+        investorChatterLevel: chatterLevel,
+        investorChatterLabel: investorChatterLabel(chatterLevel),
+        marketCapTier: stock.marketCapTier ?? "Mid-Cap",
+        parityScore: stock.parityScore ?? 0,
+        domain: resolveTickerDomain(stock.ticker, stock.domain) ?? undefined,
+    };
+}
+
+export type SpectrumFilter = "all" | SpectrumBand;
+export type SortMode = "most-unpriced" | "highest-buzz" | "biggest-drop" | "biggest-rally";
+
+export interface DiscoveryFilterState {
+    sectors: ConsumerSectorId[];
+    marketCaps: MarketCapTier[];
+    platforms: PlatformFilterId[];
+    quietOnWsb: boolean;
+}
+
+export function filterAndSortCards(
+    cards: SignalCardModel[],
+    opts: {
+        spectrum: SpectrumFilter;
+        sort: SortMode;
+        filters: DiscoveryFilterState;
+        query?: string;
+        /** @deprecated single-sector filter; prefer filters.sectors */
+        sectorId?: string;
+    },
+): SignalCardModel[] {
+    const q = (opts.query ?? "").trim().toLowerCase();
+    const { sectors: sectorFilter, marketCaps, platforms, quietOnWsb } = opts.filters;
+
+    // Signal Source pills re-score buzz / spectrum / quotes — they do not hide cards.
+    let next = cards.map((card) => projectCardForPlatforms(card, platforms));
+
+    next = next.filter((card) => {
+        if (opts.spectrum !== "all" && card.band !== opts.spectrum) return false;
+        // Empty arrays mean "All" for that row.
+        if (sectorFilter.length > 0 && !sectorFilter.includes(card.sectorId as ConsumerSectorId)) {
+            return false;
+        }
+        if (marketCaps.length > 0 && !marketCaps.includes(card.marketCapTier)) return false;
+        if (quietOnWsb && card.investorChatterLevel === "crowded") return false;
+        if (!q) return true;
+        return (
+            card.ticker.toLowerCase().includes(q) ||
+            card.company.toLowerCase().includes(q) ||
+            card.keywords.some((k) => k.toLowerCase().includes(q))
+        );
+    });
+
+    next = [...next].sort((a, b) => {
+        switch (opts.sort) {
+            case "highest-buzz":
+                return b.buyingBuzz - a.buyingBuzz;
+            case "biggest-drop":
+                return a.priceChange30d - b.priceChange30d;
+            case "biggest-rally":
+                return b.priceChange30d - a.priceChange30d;
+            case "most-unpriced":
+            default:
+                return a.pricedInPct - b.pricedInPct;
+        }
+    });
+
+    return next;
+}

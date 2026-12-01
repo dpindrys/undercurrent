@@ -4,7 +4,26 @@ export type ConsumerSectorId =
     | "restaurants-beverage"
     | "gaming-media"
     | "consumer-tech"
-    | "home-retail";
+    | "home-retail"
+    | "ai-space";
+
+export type MarketCapTier = "Penny / Micro-Cap" | "Small-Cap" | "Mid-Cap" | "Large-Cap";
+
+export type PlatformFilterId = "Reddit" | "TikTok" | "Instagram" | "Google Search";
+
+export const MARKET_CAP_TIERS: MarketCapTier[] = [
+    "Penny / Micro-Cap",
+    "Small-Cap",
+    "Mid-Cap",
+    "Large-Cap",
+];
+
+export const PLATFORM_FILTERS: PlatformFilterId[] = [
+    "Reddit",
+    "TikTok",
+    "Instagram",
+    "Google Search",
+];
 
 export interface StockSignals {
     /** 30-day price run-up (0 = flat/unpriced, 100 = fully surged). */
@@ -39,6 +58,42 @@ export interface SocialReceipt {
     url?: string;
 }
 
+/** True for finance-subreddit / meta-chatter receipts (never Real Consumer Proof). */
+export function isInvestorBuzzReceipt(receipt: Pick<SocialReceipt, "signal" | "source">): boolean {
+    if (/investor\s*buzz/i.test(receipt.signal)) return true;
+    return /^r\/(wallstreetbets|stocks|valueinvesting|investing)$/i.test(receipt.source.trim());
+}
+
+/** Multi-platform hit counts from the daily pipeline. */
+export interface SocialSources {
+    reddit: number;
+    tiktok: number;
+    instagram: number;
+    facebook: number;
+    investor_subs: number;
+    trends?: number;
+}
+
+export type InvestorChatterLevel = "quiet" | "building" | "crowded";
+
+export function investorChatterLevel(score: number | undefined | null): InvestorChatterLevel {
+    const value = typeof score === "number" && Number.isFinite(score) ? score : 0;
+    if (value >= 45) return "crowded";
+    if (value >= 20) return "building";
+    return "quiet";
+}
+
+export function investorChatterLabel(level: InvestorChatterLevel): string {
+    switch (level) {
+        case "crowded":
+            return "Crowded on WSB";
+        case "building":
+            return "Building on finance subs";
+        default:
+            return "Quiet";
+    }
+}
+
 export interface InstitutionalSignals {
     hasInsiderBuy: boolean;
     insiderSummary: string | null;
@@ -52,6 +107,12 @@ export interface StockProfile {
     sectorId: ConsumerSectorId;
     /** 0 = brand-new consumer spark, 100 = full Wall Street parity. */
     parityScore: number;
+    /** Market-cap bucket from tickers.market_cap_tier. */
+    marketCapTier?: MarketCapTier;
+    /** Brand domain for logos (tickers.domain). */
+    domain?: string;
+    /** Product / brand search keywords from the tickers table (e.g. hoka → DECK). */
+    keywords?: string[];
     /** 2–3 sector-specific Buying Interest manifestations for this name. */
     demandSignals: DemandSignalTag[];
     socialReceipts: SocialReceipt[];
@@ -66,8 +127,24 @@ export interface Stock extends StockSignals, StockProfile {
     priceChange30d?: number;
     /** Latest closing share price from daily_signals / sparkline metadata. */
     currentPrice?: number;
+    /**
+     * 0–100 finance-subreddit crowding (WSB / r/stocks / ValueInvesting / investing).
+     * High values push pricedInPct toward Catching On / Priced In.
+     */
+    investorChatterScore?: number;
+    socialSources?: SocialSources;
     institutional?: InstitutionalSignals;
-    sparklineData?: { price?: number[]; social_velocity?: number[]; current_price?: number } | null;
+    sparklineData?: {
+        price?: number[];
+        social_velocity?: number[];
+        current_price?: number;
+        investor_chatter_score?: number;
+        social_video_score?: number;
+        social_sources?: SocialSources;
+        updated_at?: string;
+    } | null;
+    /** ISO timestamp from the latest intraday / full pipeline write. */
+    updatedAt?: string;
     signalDate?: string;
     isLive?: boolean;
 }

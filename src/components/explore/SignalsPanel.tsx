@@ -1,7 +1,7 @@
 import { BarChartSquare02, Dataflow03, Activity } from "@untitledui/icons";
 import { MetricHelpLabel } from "@/src/components/explore/MetricHelpLabel";
 import type { Strategy } from "@/src/types/strategy";
-import { METRIC_DESCRIPTIONS, METRIC_HELP, METRIC_SHORT_LABELS } from "@/src/lib/metrics";
+import { getChartAxisPresentation } from "@/src/lib/metrics";
 import { cx } from "@/utils/cx";
 
 interface SignalsPanelProps {
@@ -56,6 +56,7 @@ export function SignalsPanel({ strategy }: SignalsPanelProps) {
                 {signals.map((signal) => {
                     const style = SIGNAL_STYLES[signal.key];
                     const Icon = style.Icon;
+                    const presentation = getChartAxisPresentation(strategy.id, signal.key, signal.metric);
 
                     return (
                         <div
@@ -69,13 +70,11 @@ export function SignalsPanel({ strategy }: SignalsPanelProps) {
                                 </div>
                                 <div className="min-w-0">
                                     <MetricHelpLabel
-                                        label={METRIC_SHORT_LABELS[signal.metric]}
-                                        help={METRIC_HELP[signal.metric]}
+                                        label={presentation.label}
+                                        help={presentation.help}
                                         className="text-sm font-semibold text-primary"
                                     />
-                                    <p className="mt-1 text-sm text-secondary">
-                                        {METRIC_DESCRIPTIONS[signal.metric]}
-                                    </p>
+                                    <p className="mt-1 text-sm text-secondary">{presentation.description}</p>
                                 </div>
                             </div>
                         </div>

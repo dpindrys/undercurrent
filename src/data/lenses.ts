@@ -6,11 +6,11 @@ export interface StrategyWithIcon extends Strategy {
     icon: FC<HTMLAttributes<HTMLOrSVGElement>>;
 }
 
-/** Shared bubble color scale: scarcityIntent → Buying Interest. */
+/** Shared bubble color scale: scarcityIntent / demand_conviction (0–100). */
 export const DEMAND_CONVICTION_COLOR_SCALE: StrategyColorScale = {
     colorLabel: "Buying Interest",
-    leftLabel: "Low Buying Interest",
-    rightLabel: "High Buying Interest",
+    leftLabel: "Low",
+    rightLabel: "High",
 };
 
 export const lenses: StrategyWithIcon[] = [
@@ -19,7 +19,7 @@ export const lenses: StrategyWithIcon[] = [
         name: "Unpriced Buzz",
         description: "Consumer buzz is rising fast while the stock price hasn't moved yet.",
         xAxis: "priceRunUp",
-        yAxis: "socialVelocity",
+        yAxis: "scarcityIntent",
         bubbleSize: "revenueMateriality",
         colorScale: DEMAND_CONVICTION_COLOR_SCALE,
         icon: Eye,

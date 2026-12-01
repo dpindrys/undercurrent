@@ -71,15 +71,53 @@ def load_tickers() -> list[dict]:
         missing = required - set(row)
         if missing:
             raise SystemExit(f"Row {index} missing fields: {sorted(missing)}")
+        tier = row.get("market_cap_tier") or "Mid-Cap"
+        valid_tiers = {"Penny / Micro-Cap", "Small-Cap", "Mid-Cap", "Large-Cap"}
+        # Back-compat for older seed values.
+        if tier == "Mid/Large-Cap":
+            tier = "Mid-Cap"
+        if tier not in valid_tiers:
+            raise SystemExit(f"Row {index} invalid market_cap_tier: {tier!r}")
+        row["market_cap_tier"] = tier
+        if not row.get("domain"):
+            raise SystemExit(f"Row {index} missing domain")
 
     return payload
 
 
 def seed(client: Client, rows: list[dict]) -> None:
+    payload = [dict(row) for row in rows]
     try:
-        result = client.table("tickers").upsert(rows, on_conflict="ticker").execute()
+        result = client.table("tickers").upsert(payload, on_conflict="ticker").execute()
     except APIError as exc:
-        raise SystemExit(f"Supabase upsert failed: {exc}") from exc
+        message = str(exc).lower()
+        if "market_cap_tier" in message or "domain" in message or "pgrst204" in message or "schema cache" in message:
+            print(
+                "note: optional ticker columns missing — seeding without market_cap_tier/domain. "
+                "Run scripts/migrations/2026-11-30_market_cap_and_domain.sql"
+            )
+            drop = set()
+            if "market_cap_tier" in message or "pgrst204" in message or "schema cache" in message:
+                drop.add("market_cap_tier")
+            if "domain" in message or "pgrst204" in message or "schema cache" in message:
+                drop.add("domain")
+            if not drop:
+                drop = {"market_cap_tier", "domain"}
+            stripped = [{k: v for k, v in row.items() if k not in drop} for row in payload]
+            try:
+                result = client.table("tickers").upsert(stripped, on_conflict="ticker").execute()
+            except APIError as retry_exc:
+                # Last resort: strip both optional columns.
+                bare = [
+                    {k: v for k, v in row.items() if k not in {"market_cap_tier", "domain"}}
+                    for row in payload
+                ]
+                try:
+                    result = client.table("tickers").upsert(bare, on_conflict="ticker").execute()
+                except APIError as final_exc:
+                    raise SystemExit(f"Supabase upsert failed: {final_exc}") from final_exc
+        else:
+            raise SystemExit(f"Supabase upsert failed: {exc}") from exc
 
     if not isinstance(result.data, list):
         raise SystemExit(

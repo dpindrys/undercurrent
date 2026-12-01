@@ -18,10 +18,10 @@ export const SCORE_HELP = {
 } as const;
 
 export const METRIC_LABELS: Record<StockMetricKey, string> = {
-    priceRunUp: "30-Day Price Change",
+    priceRunUp: "30-Day Price Change (%)",
     socialVelocity: "Buzz Growth",
     scarcityIntent: "Buying Interest",
-    revenueMateriality: "Revenue Impact",
+    revenueMateriality: "Potential Revenue Impact",
     volumeInsiderSurge: "Trading Activity",
     mainstreamNewsHits: "Market Attention",
     breadth: "Where It’s Trending",
@@ -29,23 +29,32 @@ export const METRIC_LABELS: Record<StockMetricKey, string> = {
 };
 
 export const METRIC_SHORT_LABELS: Record<StockMetricKey, string> = {
-    priceRunUp: "30-Day Price Change",
+    priceRunUp: "30-Day Price Change (%)",
     socialVelocity: "Buzz Growth",
     scarcityIntent: "Buying Interest",
-    revenueMateriality: "Revenue Impact",
+    revenueMateriality: "Potential Revenue Impact",
     volumeInsiderSurge: "Trading Activity",
     mainstreamNewsHits: "Market Attention",
     breadth: "Where It’s Trending",
     volumeSurge: "Trading Activity",
 };
 
+/** Presentation-only composite used as Unpriced Buzz Y-axis. */
+export const DEMAND_STRENGTH_LABEL = "Consumer Demand Strength";
+export const DEMAND_STRENGTH_HELP =
+    "0–100 composite score of buzz growth and buying intent — not a percentage.";
+export const DEMAND_STRENGTH_DESCRIPTION =
+    "Equal-weight blend of social velocity and buying intent (score 0–100). Higher means stronger measured consumer demand.";
+
 /** Concise help text for metric labels (tooltip / signal cards). */
 export const METRIC_HELP: Record<StockMetricKey, string> = {
-    priceRunUp: "How much the stock price has moved over the past 30 days.",
-    socialVelocity: "How quickly online discussion and search interest are growing.",
+    priceRunUp:
+        "Chart X uses signed 30-day % return (`priceChange30d`). The 0–100 `priceRunUp` field is a separate normalized score and is not plotted as %.",
+    socialVelocity: "How quickly online discussion and search interest are growing (0–100 score).",
     scarcityIntent:
-        "Signals that people want to buy the company’s products — not a count of verified purchases or share trades.",
-    revenueMateriality: "How much this trend could matter to the company’s revenue.",
+        "Normalized 0–100 intensity of purchase-intent language in tracked consumer sources (restocks, buy intent, sell-outs). Not a growth rate, not a percentage, and not verified purchases.",
+    revenueMateriality:
+        "Estimated significance of the consumer trend to the company’s overall revenue (curated 0–100 score). Not a percentage of revenue.",
     volumeInsiderSurge: "How unusual trading volume is, with insider buying when available.",
     mainstreamNewsHits: SCORE_HELP.marketAttention,
     breadth: "How widely the trend is spreading across the sources we track.",
@@ -54,7 +63,7 @@ export const METRIC_HELP: Record<StockMetricKey, string> = {
 
 /** Longer chart / signal-card supporting sentences. */
 export const METRIC_DESCRIPTIONS: Record<StockMetricKey, string> = {
-    priceRunUp: "Stock price change over the past 30 days (left = little move, right = large move).",
+    priceRunUp: "Signed 30-day percentage return (supports negative and positive values).",
     socialVelocity: METRIC_HELP.socialVelocity,
     scarcityIntent: METRIC_HELP.scarcityIntent,
     revenueMateriality: METRIC_HELP.revenueMateriality,
@@ -63,6 +72,25 @@ export const METRIC_DESCRIPTIONS: Record<StockMetricKey, string> = {
     breadth: METRIC_HELP.breadth,
     volumeSurge: METRIC_HELP.volumeSurge,
 };
+
+/** Chart / signal-card axis labels, strategy-aware for Unpriced Buzz composites. */
+export function getChartAxisPresentation(strategyId: string, axis: "x" | "y" | "bubble", metricKey: StockMetricKey) {
+    if (strategyId === "information-gap") {
+        if (axis === "y") {
+            // Decision Matrix Y = Buying Interest (scarcityIntent / demand_conviction).
+            return {
+                label: METRIC_SHORT_LABELS.scarcityIntent,
+                help: METRIC_HELP.scarcityIntent,
+                description: METRIC_DESCRIPTIONS.scarcityIntent,
+            };
+        }
+    }
+    return {
+        label: METRIC_SHORT_LABELS[metricKey],
+        help: METRIC_HELP[metricKey],
+        description: METRIC_DESCRIPTIONS[metricKey],
+    };
+}
 
 export function getStockMetric(stock: Stock, key: StockMetricKey): number {
     return stock[key];
@@ -105,12 +133,29 @@ const PARITY_COLOR_STOPS: ColorStop[] = [
     { at: 100, color: "#E11D48", opacity: 1 },
 ];
 
-/** Buying Interest bubble scale: low → high (from scarcityIntent). */
-const SCARCITY_COLOR_STOPS: ColorStop[] = [
-    { at: 0, color: "#94A3B8", opacity: 1 },
-    { at: 50, color: "#F59E0B", opacity: 1 },
-    { at: 100, color: "#10B981", opacity: 1 },
+/** Missing-data fill — never map null interest to the low end of the ramp. */
+export const MISSING_METRIC_FILL = "#D0D5DD";
+
+/**
+ * Buying Interest bubble color — near-white → mid mint → deep emerald.
+ * Used for Unpriced Buzz bubble fills (scarcityIntent / demand_conviction).
+ * Low end is white/mint-white (not slate/grey) so the scale reads green→white.
+ */
+export const BUYING_INTEREST_STOPS: ReadonlyArray<{ at: number; color: string }> = [
+    { at: 0, color: "#F0FDFA" },
+    { at: 25, color: "#A7F3D0" },
+    { at: 50, color: "#34D399" },
+    { at: 75, color: "#10B981" },
+    { at: 100, color: "#047857" },
 ];
+
+const BUYING_INTEREST_COLOR_STOPS: ColorStop[] = BUYING_INTEREST_STOPS.map((s) => ({
+    ...s,
+    opacity: 1,
+}));
+
+/** @deprecated Alias — same white→emerald ramp as Buying Interest. */
+export const DEMAND_STRENGTH_COLOR_STOPS = BUYING_INTEREST_STOPS;
 
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
     const normalized = hex.replace("#", "");
@@ -141,9 +186,11 @@ export function relativeLuminance(color: string): number {
     return 0.2126 * channelToLinear(r) + 0.7152 * channelToLinear(g) + 0.0722 * channelToLinear(b);
 }
 
-/** Near-black / near-white ink chosen for ≥4.5:1 contrast against a fill. */
+/** Near-black / near-white ink chosen for readable contrast against a fill. */
 export function getContrastingInk(background: string): "#0F172A" | "#FFFFFF" {
-    return relativeLuminance(background) > 0.45 ? "#0F172A" : "#FFFFFF";
+    // Dark ink only on very light / near-white fills. Mid greens (#6BBFA5 ≈ 0.43,
+    // #34D399 ≈ 0.50) must use white — prior ~0.42–0.45 thresholds left them black.
+    return relativeLuminance(background) > 0.58 ? "#0F172A" : "#FFFFFF";
 }
 
 function lerp(a: number, b: number, t: number): number {
@@ -159,6 +206,8 @@ export interface ScaleColor {
     rgba: string;
     /** Accessible text/ink color for this fill. */
     ink: "#0F172A" | "#FFFFFF";
+    /** True when the metric was missing and a sentinel fill was used. */
+    missing?: boolean;
 }
 
 function interpolateScaleColor(value: number, stops: ColorStop[]): ScaleColor {
@@ -196,11 +245,69 @@ export function getParityBadgeStyle(parityScore: number): { backgroundColor: str
     return { backgroundColor: fill, color: ink };
 }
 
-/** Scatter bubble color scale driven by Buying Interest (scarcityIntent). */
-export function getScarcityColor(scarcityIntent: number): ScaleColor {
-    return interpolateScaleColor(scarcityIntent, SCARCITY_COLOR_STOPS);
+/** Piecewise-linear RGB fill for Buying Interest (0–100). */
+export function interpolateBuyingInterestFill(value: number): string {
+    return interpolateScaleColor(value, BUYING_INTEREST_COLOR_STOPS).fill;
 }
 
-/** CSS gradient for the chart Buying Interest legend bar. */
-export const SCARCITY_SCALE_GRADIENT =
-    "linear-gradient(to right, #94A3B8 0%, #F59E0B 50%, #10B981 100%)";
+/**
+ * Buying Interest → near-white → mint → deep emerald.
+ * Used as Unpriced Buzz bubble color encoding.
+ */
+export function getInterestGrowthColor(value: number | null | undefined): ScaleColor {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+        const fill = MISSING_METRIC_FILL;
+        return {
+            fill,
+            opacity: 1,
+            rgba: fill,
+            ink: getContrastingInk(fill),
+            missing: true,
+        };
+    }
+
+    const color = interpolateScaleColor(value, BUYING_INTEREST_COLOR_STOPS);
+    return { ...color, missing: false };
+}
+
+/** @deprecated Prefer getInterestGrowthColor. */
+export function getDemandStrengthColor(value: number | null | undefined): ScaleColor {
+    return getInterestGrowthColor(value);
+}
+
+/** @deprecated Prefer getInterestGrowthColor. */
+export function interpolateDemandStrengthFill(value: number): string {
+    return interpolateBuyingInterestFill(value);
+}
+
+/** @deprecated Prefer getInterestGrowthColor. */
+export function getScarcityColor(scarcityIntent: number): ScaleColor {
+    return getInterestGrowthColor(scarcityIntent);
+}
+
+/** Horizontal Buying Interest legend gradient (0 → 100 left to right). */
+export const BUYING_INTEREST_SCALE_GRADIENT = (() => {
+    const stops = BUYING_INTEREST_STOPS.map(
+        (s) => `${interpolateBuyingInterestFill(s.at)} ${s.at}%`,
+    );
+    return `linear-gradient(to right, ${stops.join(", ")})`;
+})();
+
+/** Vertical legend: high interest at top → low at bottom. */
+export const BUYING_INTEREST_SCALE_GRADIENT_VERTICAL = (() => {
+    const stops = [...BUYING_INTEREST_STOPS]
+        .reverse()
+        .map((s, i, arr) => `${interpolateBuyingInterestFill(s.at)} ${(i / (arr.length - 1)) * 100}%`);
+    return `linear-gradient(to bottom, ${stops.join(", ")})`;
+})();
+
+/** @deprecated Use BUYING_INTEREST_SCALE_GRADIENT. */
+export const DEMAND_STRENGTH_SCALE_GRADIENT = BUYING_INTEREST_SCALE_GRADIENT;
+/** @deprecated Use BUYING_INTEREST_SCALE_GRADIENT_VERTICAL. */
+export const DEMAND_STRENGTH_SCALE_GRADIENT_VERTICAL = BUYING_INTEREST_SCALE_GRADIENT_VERTICAL;
+/** @deprecated Use BUYING_INTEREST_SCALE_GRADIENT. */
+export const CIVIDIS_SCALE_GRADIENT = BUYING_INTEREST_SCALE_GRADIENT;
+/** @deprecated Use BUYING_INTEREST_SCALE_GRADIENT_VERTICAL. */
+export const CIVIDIS_SCALE_GRADIENT_VERTICAL = BUYING_INTEREST_SCALE_GRADIENT_VERTICAL;
+/** @deprecated Use BUYING_INTEREST_SCALE_GRADIENT. */
+export const SCARCITY_SCALE_GRADIENT = BUYING_INTEREST_SCALE_GRADIENT;
