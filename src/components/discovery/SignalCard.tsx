@@ -4,30 +4,12 @@ import Link from "next/link";
 import { useState, type MouseEvent } from "react";
 import { Share04 } from "@untitledui/icons";
 import { CompanyLogo } from "@/src/components/discovery/CompanyLogo";
-import type { SignalCardModel, UnpricedGapTier } from "@/src/lib/signalCards";
+import {
+    unpricedGapAccentClass,
+    unpricedGapBadgeClass,
+    type SignalCardModel,
+} from "@/src/lib/signalCards";
 import { cx } from "@/utils/cx";
-
-function gapAccent(tier: UnpricedGapTier) {
-    switch (tier) {
-        case "wide":
-            return "border-t-emerald-500";
-        case "narrowing":
-            return "border-t-amber-500";
-        case "priced-in":
-            return "border-t-rose-500";
-    }
-}
-
-function gapBadgeClass(tier: UnpricedGapTier) {
-    switch (tier) {
-        case "wide":
-            return "bg-emerald-100 text-emerald-800 ring-emerald-200";
-        case "narrowing":
-            return "bg-amber-100 text-amber-900 ring-amber-200";
-        case "priced-in":
-            return "bg-rose-100 text-rose-800 ring-rose-200";
-    }
-}
 
 const EMPTY_QUOTE_FALLBACK = "No quote text captured for this receipt yet.";
 
@@ -52,7 +34,7 @@ export function SignalCard({
     showShare = true,
     className,
 }: SignalCardProps) {
-    const accentClass = gapAccent(card.unpricedGapTier);
+    const accentClass = unpricedGapAccentClass(card.unpricedGapTier);
     const [copied, setCopied] = useState(false);
     const priceLabel =
         typeof card.currentPrice === "number" ? `$${card.currentPrice.toFixed(2)}` : "—";
@@ -113,7 +95,7 @@ export function SignalCard({
                     <span
                         className={cx(
                             "inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1",
-                            gapBadgeClass(card.unpricedGapTier),
+                            unpricedGapBadgeClass(card.unpricedGapTier),
                         )}
                     >
                         {card.unpricedGapLabel}

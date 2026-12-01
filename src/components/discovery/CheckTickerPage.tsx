@@ -3,18 +3,21 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { Share04 } from "@untitledui/icons";
 import { useSocialSignals } from "@/hooks/useSocialSignals";
+import { CompanyLogo } from "@/src/components/discovery/CompanyLogo";
 import { ConsumerBuzzFeed } from "@/src/components/discovery/ConsumerBuzzFeed";
 import { DiscoveryTopBar } from "@/src/components/discovery/DiscoveryTopBar";
-import { SignalCard } from "@/src/components/discovery/SignalCard";
 import { stocksByTicker } from "@/src/data";
 import {
-    buyingBuzzTooltip,
+    buildGapWhySentence,
     buyingBuzzTier,
-    buyingBuzzTierHint,
     buyingBuzzTierLabel,
+    gapRankExplanation,
     mapStockToSignalCard,
-    priceMoveLabel,
+    plainInvestorChatterLabel,
+    rankByUnpricedGap,
+    unpricedGapBadgeClass,
 } from "@/src/lib/signalCards";
 import type { Stock } from "@/src/types/stock";
 import { cx } from "@/utils/cx";
@@ -29,6 +32,14 @@ function receiptCount(stock: Stock | null | undefined): number {
     return stock?.socialReceipts?.length ?? 0;
 }
 
+function hasSharePrice(stock: Stock): boolean {
+    return (
+        typeof stock.currentPrice === "number" &&
+        Number.isFinite(stock.currentPrice) &&
+        stock.currentPrice > 0
+    );
+}
+
 function CheckTickerSkeleton({
     ticker,
     message,
@@ -37,21 +48,24 @@ function CheckTickerSkeleton({
     message?: string;
 }) {
     return (
-        <div className="mx-auto mt-8 max-w-md animate-pulse space-y-4" aria-busy="true">
-            <p className="text-center text-sm text-slate-500">
+        <div className="mt-10 animate-pulse space-y-8" aria-busy="true">
+            <p className="text-sm text-slate-500">
                 {message ?? `Loading live signal for ${ticker}…`}
             </p>
-            <div className="h-64 rounded-2xl bg-white ring-1 ring-slate-200">
-                <div className="space-y-3 p-5">
+            <div className="flex items-center gap-4">
+                <div className="size-12 rounded-full bg-slate-200" />
+                <div className="space-y-2">
+                    <div className="h-5 w-40 rounded bg-slate-200" />
                     <div className="h-4 w-24 rounded bg-slate-100" />
-                    <div className="h-8 w-40 rounded bg-slate-100" />
-                    <div className="h-3 w-full rounded bg-slate-100" />
-                    <div className="h-3 w-4/5 rounded bg-slate-100" />
-                    <div className="mt-6 h-16 rounded-xl bg-slate-50" />
                 </div>
             </div>
-            <div className="h-24 rounded-xl bg-white ring-1 ring-slate-200" />
-            <div className="h-40 rounded-2xl bg-white ring-1 ring-slate-200" />
+            <div className="h-28 rounded-2xl bg-emerald-50/80" />
+            <div className="h-4 w-4/5 rounded bg-slate-100" />
+            <div className="grid grid-cols-1 gap-4 border-y border-slate-200 py-6 sm:grid-cols-3">
+                <div className="h-12 rounded bg-slate-100" />
+                <div className="h-12 rounded bg-slate-100" />
+                <div className="h-12 rounded bg-slate-100" />
+            </div>
         </div>
     );
 }
@@ -61,6 +75,7 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
     const router = useRouter();
     const [email, setEmail] = useState("");
     const [submitted, setSubmitted] = useState(false);
+    const [copied, setCopied] = useState(false);
     const [lookupBusy, setLookupBusy] = useState(false);
     const [lookupError, setLookupError] = useState<string | null>(null);
     const lookupAttempted = useRef<string | null>(null);
@@ -94,9 +109,47 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
 
     const card = useMemo(() => (stock ? mapStockToSignalCard(stock) : null), [stock]);
     const buzzTier = card ? buyingBuzzTier(card.buyingBuzz) : null;
+
+    const gapStanding = useMemo(() => {
+        if (!card) return null;
+        const universe = stocks.filter((s) => s.isLive && hasSharePrice(s));
+        const cards = universe.map(mapStockToSignalCard);
+        const existing = cards.findIndex((row) => row.ticker === card.ticker);
+        if (existing >= 0) {
+            cards[existing] = { ...cards[existing], ...card };
+        } else if (hasSharePrice(stock as Stock) || card.currentPrice) {
+            cards.push(card);
+        }
+        const ranked = rankByUnpricedGap(cards, card.ticker);
+        if (!ranked) return null;
+        return {
+            ...ranked,
+            explanation: gapRankExplanation({
+                company: card.company,
+                rank: ranked.rank,
+                total: ranked.total,
+            }),
+        };
+    }, [stocks, card, stock]);
+
+    const whySentence = useMemo(
+        () =>
+            card
+                ? buildGapWhySentence({
+                      buyingBuzz: card.buyingBuzz,
+                      priceChange30dPct: card.priceChange30d,
+                      investorChatterLevel: card.investorChatterLevel,
+                  })
+                : null,
+        [card],
+    );
+
     const showSkeleton = (isLoading || lookupBusy) && !card;
-    const totalBrands = liveTickerCount > 0 ? liveTickerCount : stocks.filter((s) => s.isLive).length;
-    const buzzTooltip = buyingBuzzTooltip(totalBrands || 65);
+    const brandUniverse =
+        gapStanding?.total ||
+        liveTickerCount ||
+        stocks.filter((s) => s.isLive).length ||
+        65;
     const moveLabel = card
         ? `${card.priceChange30d >= 0 ? "+" : ""}${card.priceChange30d.toFixed(1)}%`
         : "";
@@ -106,7 +159,10 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
             : card && card.priceChange30d > 0
               ? "text-emerald-700"
               : "text-slate-900";
-
+    const priceLabel =
+        card && typeof card.currentPrice === "number"
+            ? `$${card.currentPrice.toFixed(2)}`
+            : "—";
     // Uncached direct URLs (/check/W) — resolve via on-demand lookup then refresh.
     useEffect(() => {
         if (isLoading || card || lookupBusy) return;
@@ -152,6 +208,17 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
         };
     }, [isLoading, card, lookupBusy, upper, router]);
 
+    async function handleShare() {
+        const url = `${window.location.origin}/check/${upper}`;
+        try {
+            await navigator.clipboard.writeText(url);
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1800);
+        } catch {
+            setCopied(false);
+        }
+    }
+
     function handleAlert(event: FormEvent) {
         event.preventDefault();
         if (!email.trim()) return;
@@ -163,7 +230,10 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
             <DiscoveryTopBar />
 
             <main className="mx-auto max-w-3xl px-4 pt-10 pb-16 sm:px-6">
-                <Link href="/" className="text-sm font-semibold text-emerald-700 hover:underline">
+                <Link
+                    href="/"
+                    className="text-sm font-semibold text-emerald-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
+                >
                     ← All signals
                 </Link>
 
@@ -176,9 +246,9 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                                 : undefined
                         }
                     />
-                ) : !card ? (
-                    <div className="mt-10 rounded-2xl bg-white p-8 text-center ring-1 ring-slate-200">
-                        <h1 className="text-xl font-semibold text-slate-900">
+                ) : !card || !buzzTier || !whySentence ? (
+                    <div className="mt-10 border-t border-slate-200 pt-10 text-center">
+                        <h1 className="font-serif text-2xl font-semibold text-slate-950">
                             {lookupError ? `Couldn’t resolve ${upper}` : `No signal for ${upper}`}
                         </h1>
                         <p className="mt-2 text-sm text-slate-600">
@@ -187,112 +257,155 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                         </p>
                         <Link
                             href="/"
-                            className="mt-6 inline-flex rounded-full bg-slate-900 px-4 py-2 text-sm font-semibold text-white"
+                            className="mt-6 inline-flex rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
                         >
                             Browse brands
                         </Link>
                     </div>
                 ) : (
                     <>
-                        <div className="mx-auto mt-8 max-w-md">
-                            <SignalCard card={card} totalBrands={totalBrands || 65} />
-                        </div>
+                        <header className="mt-8 flex items-start justify-between gap-4">
+                            <div className="flex min-w-0 items-start gap-3 sm:gap-4">
+                                <CompanyLogo
+                                    ticker={card.ticker}
+                                    company={card.company}
+                                    domain={card.domain}
+                                    size={48}
+                                />
+                                <div className="min-w-0">
+                                    <h1 className="font-serif text-2xl leading-tight font-semibold tracking-tight text-slate-950 sm:text-3xl">
+                                        {card.company}
+                                    </h1>
+                                    <p className="mt-1 text-sm text-slate-600">
+                                        <span className="font-semibold text-slate-900">
+                                            {card.ticker}
+                                        </span>
+                                        <span className="mx-1.5 text-slate-300" aria-hidden="true">
+                                            ·
+                                        </span>
+                                        <span className="font-semibold text-slate-900">
+                                            {priceLabel}
+                                        </span>
+                                    </p>
+                                </div>
+                            </div>
 
-                        <section className="mx-auto mt-6 max-w-md rounded-2xl border border-slate-200 bg-white p-5">
-                            <h2 className="text-lg font-semibold text-slate-900">Behind the Gap</h2>
-                            <p className="mt-1 text-sm leading-relaxed text-slate-600">
-                                Unpriced Gap blends Buying Buzz against the 30-day stock move and
-                                finance-sub crowding so you can see what the market has — and hasn&apos;t —
-                                paid for yet.
+                            <button
+                                type="button"
+                                onClick={() => void handleShare()}
+                                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-800 ring-1 ring-slate-300 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
+                            >
+                                <Share04 className="size-4" aria-hidden="true" />
+                                {copied ? "Copied" : "Share"}
+                            </button>
+                        </header>
+
+                        <section className="mt-10" aria-labelledby="gap-score-heading">
+                            {gapStanding && (
+                                <p className="text-sm font-semibold tracking-[0.08em] text-emerald-700 uppercase">
+                                    #{gapStanding.rank} · Most unpriced
+                                </p>
+                            )}
+
+                            <div
+                                className={cx(
+                                    "relative mt-4 border-l-4 py-5 pr-5 pl-5 sm:pr-6 sm:pl-6",
+                                    card.unpricedGapTier === "huge" || card.unpricedGapTier === "wide"
+                                        ? "border-emerald-500 bg-emerald-50/60"
+                                        : card.unpricedGapTier === "narrowing"
+                                          ? "border-amber-500 bg-amber-50/50"
+                                          : "border-rose-500 bg-rose-50/50",
+                                )}
+                            >
+                                <div className="flex items-start justify-between gap-3">
+                                    <p
+                                        id="gap-score-heading"
+                                        className={cx(
+                                            "text-xs font-semibold tracking-[0.16em] uppercase",
+                                            card.unpricedGapTier === "huge" ||
+                                                card.unpricedGapTier === "wide"
+                                                ? "text-emerald-800"
+                                                : card.unpricedGapTier === "narrowing"
+                                                  ? "text-amber-900"
+                                                  : "text-rose-800",
+                                        )}
+                                    >
+                                        Gap score
+                                    </p>
+                                    <span
+                                        className={cx(
+                                            "inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1",
+                                            unpricedGapBadgeClass(card.unpricedGapTier),
+                                        )}
+                                    >
+                                        {card.unpricedGapLabel}
+                                    </span>
+                                </div>
+                                <p className="mt-3 font-serif text-5xl leading-none font-semibold tracking-tight text-slate-950 sm:text-6xl">
+                                    {card.unpricedGap}
+                                    <span className="text-2xl font-semibold text-slate-500 sm:text-3xl">
+                                        /100
+                                    </span>
+                                </p>
+                                {gapStanding && (
+                                    <p className="mt-4 max-w-2xl text-base leading-relaxed font-medium text-slate-800">
+                                        {gapStanding.explanation}
+                                    </p>
+                                )}
+                                <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
+                                    Relative signal among {brandUniverse} tracked brands — not a
+                                    probability of future returns.
+                                </p>
+                            </div>
+                        </section>
+
+                        <section className="mt-10">
+                            <h2 className="text-xs font-semibold tracking-[0.14em] text-slate-500 uppercase">
+                                Why it ranks here
+                            </h2>
+                            <p className="mt-3 max-w-2xl text-lg leading-snug font-semibold text-slate-900 sm:text-xl sm:leading-snug">
+                                {whySentence}
                             </p>
 
-                            <div className="mt-5 space-y-3">
-                                <div className="rounded-xl bg-slate-50 px-4 py-3 ring-1 ring-slate-200/80">
-                                    <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
-                                        Buying Buzz
+                            <div
+                                aria-label="Contributing signals"
+                                className="mt-6 grid grid-cols-1 gap-5 border-y border-slate-200 py-5 sm:grid-cols-3 sm:gap-0"
+                            >
+                                <div className="sm:pr-5">
+                                    <p className="text-xs font-semibold tracking-[0.12em] text-slate-500 uppercase">
+                                        Buying buzz
                                     </p>
-                                    <p className="mt-1 text-xl font-bold text-slate-900">
+                                    <p className="mt-1.5 text-xl font-bold tracking-tight text-slate-900">
                                         {card.buyingBuzz}
                                         <span className="text-sm font-semibold text-slate-500">
                                             /100
                                         </span>
-                                        {buzzTier && (
-                                            <span className="ml-2 text-sm font-semibold text-slate-700">
-                                                · {buyingBuzzTierLabel(buzzTier)}
-                                            </span>
-                                        )}
-                                    </p>
-                                    {buzzTier && (
-                                        <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                                            {buyingBuzzTierHint(buzzTier)}. {buzzTooltip}
-                                        </p>
-                                    )}
-                                </div>
-
-                                <div className="rounded-xl bg-slate-50 px-4 py-3 ring-1 ring-slate-200/80">
-                                    <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
-                                        30d Stock Move
-                                    </p>
-                                    <p className={cx("mt-1 text-xl font-bold", moveTone)}>
-                                        {moveLabel}
-                                        <span className="ml-2 text-sm font-semibold text-slate-700">
-                                            · {priceMoveLabel(card.priceChange30d)}
+                                        <span className="ml-1.5 text-sm font-semibold text-slate-700">
+                                            · {buyingBuzzTierLabel(buzzTier)}
                                         </span>
                                     </p>
                                 </div>
 
-                                <div className="rounded-xl bg-slate-50 px-4 py-3 ring-1 ring-slate-200/80">
-                                    <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
-                                        Where the Buzz Is
+                                <div className="border-t border-slate-200 pt-5 sm:border-t-0 sm:border-l sm:px-5 sm:pt-0">
+                                    <p className="text-xs font-semibold tracking-[0.12em] text-slate-500 uppercase">
+                                        30-day stock move
                                     </p>
-                                    <div className="mt-2 flex flex-wrap gap-1.5">
-                                        {(
-                                            [
-                                                { id: "Reddit", count: card.socialSources.reddit },
-                                                { id: "TikTok", count: card.socialSources.tiktok },
-                                                {
-                                                    id: "Instagram",
-                                                    count: card.socialSources.instagram,
-                                                },
-                                                {
-                                                    id: "Facebook",
-                                                    count: card.socialSources.facebook,
-                                                },
-                                                {
-                                                    id: "Google Search",
-                                                    count: card.socialSources.trends ?? 0,
-                                                },
-                                            ] as const
-                                        )
-                                            .filter((row) => row.count > 0)
-                                            .map((row) => (
-                                                <span
-                                                    key={row.id}
-                                                    className="rounded-md bg-white px-2 py-1 text-xs font-semibold text-slate-700 ring-1 ring-slate-200"
-                                                >
-                                                    {row.id} · {row.count}
-                                                </span>
-                                            ))}
-                                        {[
-                                            card.socialSources.reddit,
-                                            card.socialSources.tiktok,
-                                            card.socialSources.instagram,
-                                            card.socialSources.facebook,
-                                            card.socialSources.trends ?? 0,
-                                        ].every((n) => n <= 0) && (
-                                            <span className="text-sm text-slate-600">
-                                                No consumer platform hits yet.
-                                            </span>
+                                    <p
+                                        className={cx(
+                                            "mt-1.5 text-xl font-bold tracking-tight",
+                                            moveTone,
                                         )}
-                                    </div>
-                                    <p className="mt-3 text-sm text-slate-700">
-                                        <span className="font-semibold text-slate-900">
-                                            Investor Chatter:
-                                        </span>{" "}
-                                        {card.investorChatterLabel}
-                                        {card.socialSources.investor_subs > 0
-                                            ? ` · ${card.socialSources.investor_subs} finance-sub posts (14d)`
-                                            : " · finance subs quiet"}
+                                    >
+                                        {moveLabel}
+                                    </p>
+                                </div>
+
+                                <div className="border-t border-slate-200 pt-5 sm:border-t-0 sm:border-l sm:pl-5 sm:pt-0">
+                                    <p className="text-xs font-semibold tracking-[0.12em] text-slate-500 uppercase">
+                                        Investor chatter
+                                    </p>
+                                    <p className="mt-1.5 text-xl font-bold tracking-tight text-slate-900">
+                                        {plainInvestorChatterLabel(card.investorChatterLevel)}
                                     </p>
                                 </div>
                             </div>
@@ -300,7 +413,49 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
 
                         <ConsumerBuzzFeed ticker={card.ticker} receipts={card.receipts} />
 
-                        <section className="mt-10 rounded-2xl bg-white p-5 ring-1 ring-slate-200">
+                        <details className="group mt-12 border-t border-slate-200 pt-8">
+                            <summary className="cursor-pointer list-none text-sm font-semibold text-slate-900 marker:content-none focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden">
+                                <span className="inline-flex items-center gap-2">
+                                    How the gap is calculated
+                                    <span
+                                        className="text-slate-400 transition group-open:rotate-180"
+                                        aria-hidden="true"
+                                    >
+                                        ▾
+                                    </span>
+                                </span>
+                            </summary>
+                            <div className="mt-4 max-w-2xl space-y-3 text-sm leading-relaxed text-slate-600">
+                                <p>
+                                    <span className="font-semibold text-slate-800">Gap score</span>{" "}
+                                    ranks brands by how far consumer buying buzz sits ahead of the
+                                    recent stock move and finance-sub crowding. Higher scores mean
+                                    a wider disconnect — not a forecast.
+                                </p>
+                                <p>
+                                    <span className="font-semibold text-slate-800">Buying buzz</span>{" "}
+                                    blends recent consumer mention volume across Reddit, TikTok,
+                                    Instagram, and Facebook with buying-intent language and Google
+                                    Search interest.
+                                </p>
+                                <p>
+                                    <span className="font-semibold text-slate-800">
+                                        30-day stock move
+                                    </span>{" "}
+                                    is the share-price percentage change over roughly the last
+                                    month of trading.
+                                </p>
+                                <p>
+                                    <span className="font-semibold text-slate-800">
+                                        Investor chatter
+                                    </span>{" "}
+                                    looks at a 14-day window of finance-subreddit discussion so
+                                    early investor attention can be separated from consumer demand.
+                                </p>
+                            </div>
+                        </details>
+
+                        <section className="mt-12 border-t border-slate-200 pt-8">
                             <h2 className="text-lg font-semibold text-slate-900">Get an alert</h2>
                             <p className="mt-1 text-sm text-slate-600">
                                 Notify me when {card.ticker} hits mainstream Wall Street news.
@@ -320,17 +475,17 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                                         value={email}
                                         onChange={(e) => setEmail(e.target.value)}
                                         placeholder="you@email.com"
-                                        className="min-w-0 flex-1 rounded-xl px-3 py-2.5 text-sm ring-1 ring-slate-200 outline-none focus:ring-emerald-500"
+                                        className="min-w-0 flex-1 rounded-lg bg-white px-3 py-2.5 text-sm ring-1 ring-slate-200 outline-none focus:ring-2 focus:ring-emerald-500"
                                     />
                                     <button
                                         type="submit"
-                                        className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white"
+                                        className="rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
                                     >
                                         Notify me
                                     </button>
                                 </form>
                             )}
-                            <p className="mt-2 text-xs text-slate-600">
+                            <p className="mt-2 text-xs text-slate-500">
                                 Zero login. We’ll only use this for {card.ticker} coverage alerts.
                             </p>
                         </section>

@@ -20,7 +20,7 @@ export type SpectrumBand = "unpriced" | "catching-on" | "priced-in";
 
 export type SourcePill = "Reddit" | "TikTok" | "Instagram" | "Facebook" | "Trends";
 
-export type UnpricedGapTier = "wide" | "narrowing" | "priced-in";
+export type UnpricedGapTier = "huge" | "wide" | "narrowing" | "priced-in";
 
 export interface SignalCardModel {
     ticker: string;
@@ -148,31 +148,35 @@ function clampScore(value: number): number {
 
 /**
  * Continuous Unpriced Gap (0–100).
- * `priceChange30dPct` is the signed 30d return in percent points (e.g. -4.1).
- * `crowdingScore` is finance-subreddit crowding (0–100).
+ * Clamps the 30d move so steep crashes can't alone pin every name at 100,
+ * and weights buying buzz higher so 85+ needs genuinely strong consumer chatter.
  */
 export function computeUnpricedGap(
     buyingBuzz: number,
     priceChange30dPct: number,
     crowdingScore: number,
 ): number {
-    return Math.max(
-        0,
-        Math.min(
-            100,
-            Math.round(buyingBuzz - priceChange30dPct * 1.8 - crowdingScore * 0.35),
-        ),
-    );
+    const clampedPrice = Math.max(-15, Math.min(35, priceChange30dPct));
+    const raw = buyingBuzz * 1.25 - clampedPrice * 1.25 - crowdingScore * 0.35;
+    let gap = Math.max(0, Math.min(100, Math.round(raw)));
+    // Huge Disconnect (85+) requires real consumer heat — not just a beaten-down chart.
+    if (buyingBuzz < 65) {
+        gap = Math.min(gap, 84);
+    }
+    return gap;
 }
 
 export function unpricedGapTier(gap: number): UnpricedGapTier {
-    if (gap >= 70) return "wide";
+    if (gap >= 85) return "huge";
+    if (gap >= 65) return "wide";
     if (gap >= 35) return "narrowing";
     return "priced-in";
 }
 
 export function unpricedGapLabel(tier: UnpricedGapTier): string {
     switch (tier) {
+        case "huge":
+            return "Huge Disconnect";
         case "wide":
             return "Wide Gap";
         case "narrowing":
@@ -180,6 +184,66 @@ export function unpricedGapLabel(tier: UnpricedGapTier): string {
         case "priced-in":
             return "Priced In";
     }
+}
+
+/** Shared badge classes for homepage cards + check-page hero. */
+export function unpricedGapBadgeClass(tier: UnpricedGapTier): string {
+    switch (tier) {
+        case "huge":
+            return "bg-emerald-600 text-white ring-emerald-700";
+        case "wide":
+            return "bg-emerald-100 text-emerald-800 ring-emerald-200";
+        case "narrowing":
+            return "bg-amber-100 text-amber-800 ring-amber-200";
+        case "priced-in":
+            return "bg-rose-100 text-rose-700 ring-rose-200";
+    }
+}
+
+export function unpricedGapAccentClass(tier: UnpricedGapTier): string {
+    switch (tier) {
+        case "huge":
+            return "border-t-emerald-600";
+        case "wide":
+            return "border-t-emerald-500";
+        case "narrowing":
+            return "border-t-amber-500";
+        case "priced-in":
+            return "border-t-rose-500";
+    }
+}
+
+/** 1-based rank by unpricedGap desc (ties broken by ticker). */
+export function rankByUnpricedGap(
+    cards: Array<Pick<SignalCardModel, "ticker" | "unpricedGap">>,
+    ticker: string,
+): { rank: number; total: number } | null {
+    if (cards.length === 0) return null;
+    const sorted = [...cards].sort(
+        (a, b) => b.unpricedGap - a.unpricedGap || a.ticker.localeCompare(b.ticker),
+    );
+    const index = sorted.findIndex((card) => card.ticker.toUpperCase() === ticker.toUpperCase());
+    if (index < 0) return null;
+    return { rank: index + 1, total: sorted.length };
+}
+
+export function gapRankExplanation(input: {
+    company: string;
+    rank: number;
+    total: number;
+}): string {
+    const brand = (input.company || "This brand").trim() || "This brand";
+    const n = input.total;
+    if (input.rank === 1) {
+        return `${brand} has the widest gap among the ${n} tracked brands.`;
+    }
+    if (input.rank === 2) {
+        return `${brand} has the 2nd-widest gap among the ${n} tracked brands.`;
+    }
+    if (input.rank === 3) {
+        return `${brand} has the 3rd-widest gap among the ${n} tracked brands.`;
+    }
+    return `${brand} ranks #${input.rank} by gap among the ${n} tracked brands.`;
 }
 
 /** Pair a 30d percent move with a plain-English stock-price label. */
@@ -192,7 +256,7 @@ export function priceMoveLabel(priceChange30dPct: number): string {
 
 function gapBandFromUnpriced(gap: number): SpectrumBand {
     const tier = unpricedGapTier(gap);
-    if (tier === "wide") return "unpriced";
+    if (tier === "huge" || tier === "wide") return "unpriced";
     if (tier === "narrowing") return "catching-on";
     return "priced-in";
 }
@@ -442,6 +506,56 @@ function pickFeaturedReceipt(receipts: SocialReceipt[]): SocialReceipt | null {
         return source === "reddit" || source.startsWith("r/");
     });
     return reddit ?? receipts[0] ?? null;
+}
+
+/** Plain investor-chatter label for the check-page metrics row. */
+export function plainInvestorChatterLabel(level: InvestorChatterLevel): string {
+    switch (level) {
+        case "crowded":
+            return "Crowded";
+        case "early-dd":
+            return "Early discussion";
+        default:
+            return "Quiet";
+    }
+}
+
+/**
+ * Plain-language “why this ranks” sentence for the check page.
+ * Generated from live values — never hardcodes a brand story.
+ */
+export function buildGapWhySentence(input: {
+    buyingBuzz: number;
+    priceChange30dPct: number;
+    investorChatterLevel: InvestorChatterLevel;
+}): string {
+    const tier = buyingBuzzTier(input.buyingBuzz);
+    const buzzPhrase =
+        tier === "viral-surge"
+            ? "Buying buzz is surging"
+            : tier === "rising-fast"
+              ? "Buying buzz is strong"
+              : tier === "steady"
+                ? "Buying buzz is steady"
+                : "Buying buzz is quiet";
+
+    const pct = input.priceChange30dPct;
+    const abs = Math.abs(pct).toFixed(1);
+    const movePhrase =
+        pct <= -0.5
+            ? `shares are down ${abs}% over 30 days`
+            : pct >= 0.5
+              ? `shares are up ${abs}% over 30 days`
+              : "shares are roughly flat over 30 days";
+
+    const chatterPhrase =
+        input.investorChatterLevel === "quiet"
+            ? "investor chatter remains quiet"
+            : input.investorChatterLevel === "early-dd"
+              ? "investor chatter shows early discussion"
+              : "investor chatter is already crowded";
+
+    return `${buzzPhrase} while ${movePhrase} and ${chatterPhrase}.`;
 }
 
 /** Punchy 14–18 word card summary — short enough to avoid mid-word truncation. */
