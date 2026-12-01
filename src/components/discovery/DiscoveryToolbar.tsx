@@ -14,8 +14,8 @@ import {
 import { cx } from "@/utils/cx";
 
 const SORT_OPTIONS: Array<{ id: SortMode; label: string }> = [
-    { id: "highest-buzz", label: "Highest Buying Buzz" },
     { id: "most-unpriced", label: "Most Unpriced First" },
+    { id: "highest-buzz", label: "Highest Buying Buzz" },
     { id: "biggest-drop", label: "Biggest 30d Price Drop" },
     { id: "biggest-rally", label: "Biggest 30d Rally" },
 ];

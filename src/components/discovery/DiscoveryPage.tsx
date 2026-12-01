@@ -37,7 +37,7 @@ export function DiscoveryPage() {
     const { stocks, isLoading, isLive, error, liveTickerCount, signalDate, lastUpdatedAt } =
         useSocialSignals("all");
     const [filters, setFilters] = useState<DiscoveryFilterState>(DEFAULT_FILTERS);
-    const [sort, setSort] = useState<SortMode>("highest-buzz");
+    const [sort, setSort] = useState<SortMode>("most-unpriced");
 
     // Homepage only shows live pipeline tickers with a real share price (hide delisted EA, etc.).
     const liveStocks = useMemo(() => {
