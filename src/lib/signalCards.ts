@@ -164,7 +164,7 @@ export function computeUnpricedGap(
     const clampedPrice = Math.max(-15, Math.min(35, priceChange30dPct));
     const raw = buyingBuzz * 1.15 - clampedPrice * 1.1 - crowdingScore * 0.4;
     let gap = Math.max(0, Math.min(100, raw));
-    // Still Under Radar (85+) requires real consumer heat — not just a beaten-down chart.
+    // Under the Radar (85+) requires real consumer heat — not just a beaten-down chart.
     if (buyingBuzz < 65) {
         gap = Math.min(gap, 84);
     }
@@ -185,7 +185,7 @@ export function unpricedGapTier(gap: number): UnpricedGapTier {
 export function unpricedGapLabel(tier: UnpricedGapTier): string {
     switch (tier) {
         case "huge":
-            return "Still Under Radar";
+            return "Under the Radar";
         case "wide":
             return "Early Buzz";
         case "narrowing":
