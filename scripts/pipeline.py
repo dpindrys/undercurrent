@@ -27,7 +27,7 @@ REDDIT_SLEEP_SEC = 0.4
 DDGS_SLEEP_SEC = 0.4
 PIPELINE_MAX_WORKERS = 5
 # Hard ceiling for every outbound HTTP / pytrends / ddgs / yfinance call.
-EXTERNAL_HTTP_TIMEOUT_SEC = 5.0
+EXTERNAL_HTTP_TIMEOUT_SEC = 10.0
 MASSIVE_TIMEOUT_SEC = EXTERNAL_HTTP_TIMEOUT_SEC
 USER_AGENT = "undercurrent-pipeline/1.0 (social-arbitrage research; local)"
 T = TypeVar("T")

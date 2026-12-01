@@ -1,22 +1,17 @@
-name: Intraday price sync
+name: Intraday full sync
 
 on:
   schedule:
-    # Weekdays Eastern Standard Time (UTC−5). Adjust if you prefer EDT offsets.
-    # 8:30 AM EST → 13:30 UTC
-    - cron: "30 13 * * 1-5"
-    # 11:30 AM EST → 16:30 UTC
-    - cron: "30 16 * * 1-5"
-    # 2:30 PM EST → 19:30 UTC
-    - cron: "30 19 * * 1-5"
-    # 4:30 PM EST → 21:30 UTC
-    - cron: "30 21 * * 1-5"
+    # Weekdays Eastern Standard Time (UTC−5).
+    # Combined cron: 8:30 AM, 11:30 AM, 2:30 PM, 4:30 PM EST
+    # → 13:30, 16:30, 19:30, 21:30 UTC
+    - cron: "30 13,16,19,21 * * 1-5"
   workflow_dispatch:
 
 jobs:
-  prices:
+  pipeline:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 120
 
     steps:
       - name: Checkout
@@ -30,12 +25,24 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install supabase httpx yfinance python-dotenv pandas
+          pip install \
+            supabase \
+            yfinance \
+            requests \
+            httpx \
+            pytrends \
+            python-dotenv \
+            pandas \
+            openai \
+            anthropic \
+            ddgs
 
-      - name: Run prices-only sync
+      - name: Run full ticker pipeline
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
-        run: python scripts/pipeline.py --all --mode prices-only
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+        run: python3 scripts/pipeline.py --all
