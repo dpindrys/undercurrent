@@ -240,7 +240,7 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                                 : undefined
                         }
                     />
-                ) : !card || !buzzTier || !whySentence ? (
+                ) : !card || !whySentence ? (
                     <div className="mt-10 border-t border-slate-200 pt-10 text-center">
                         <h1 className="text-2xl font-semibold text-slate-950">
                             {lookupError ? `Couldn’t resolve ${upper}` : `No signal for ${upper}`}
