@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { useMemo, useState, type FormEvent } from "react";
+import { useSocialSignals } from "@/hooks/useSocialSignals";
 import { ConsumerBuzzFeed } from "@/src/components/discovery/ConsumerBuzzFeed";
 import { DiscoveryTopBar } from "@/src/components/discovery/DiscoveryTopBar";
 import { SignalCard } from "@/src/components/discovery/SignalCard";
+import { stocksByTicker } from "@/src/data";
 import {
     BUYING_BUZZ_TOOLTIP,
     buyingBuzzTier,
@@ -20,16 +22,49 @@ interface CheckTickerPageProps {
     initialStock: Stock | null;
 }
 
+function CheckTickerSkeleton({ ticker }: { ticker: string }) {
+    return (
+        <div className="mx-auto mt-8 max-w-md animate-pulse space-y-4" aria-busy="true">
+            <p className="text-center text-sm text-slate-500">Loading live signal for {ticker}…</p>
+            <div className="h-64 rounded-2xl bg-white ring-1 ring-slate-200">
+                <div className="space-y-3 p-5">
+                    <div className="h-4 w-24 rounded bg-slate-100" />
+                    <div className="h-8 w-40 rounded bg-slate-100" />
+                    <div className="h-3 w-full rounded bg-slate-100" />
+                    <div className="h-3 w-4/5 rounded bg-slate-100" />
+                    <div className="mt-6 h-16 rounded-xl bg-slate-50" />
+                </div>
+            </div>
+            <div className="h-24 rounded-xl bg-white ring-1 ring-slate-200" />
+            <div className="h-40 rounded-2xl bg-white ring-1 ring-slate-200" />
+        </div>
+    );
+}
+
 export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) {
     const upper = ticker.toUpperCase();
     const [email, setEmail] = useState("");
     const [submitted, setSubmitted] = useState(false);
+    const { stocks, isLoading } = useSocialSignals("all");
 
-    const card = useMemo(
-        () => (initialStock ? mapStockToSignalCard(initialStock) : null),
-        [initialStock],
-    );
+    const liveStock = useMemo(() => {
+        const fromHook = stocks.find((s) => s.ticker === upper && s.isLive) ?? null;
+        if (fromHook) return fromHook;
+        // SSR payload is already mapped from daily_signals + receipts.
+        if (initialStock?.isLive) return initialStock;
+        return null;
+    }, [stocks, upper, initialStock]);
+
+    const stock = useMemo(() => {
+        if (liveStock) return liveStock;
+        // Only fall back to static mock profiles when Supabase has no row for this ticker.
+        if (isLoading) return initialStock;
+        return stocksByTicker[upper] ?? initialStock ?? null;
+    }, [liveStock, isLoading, initialStock, upper]);
+
+    const card = useMemo(() => (stock ? mapStockToSignalCard(stock) : null), [stock]);
     const buzzTier = card ? buyingBuzzTier(card.buyingBuzz) : null;
+    const showSkeleton = isLoading && !card;
 
     function handleAlert(event: FormEvent) {
         event.preventDefault();
@@ -46,7 +81,9 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                     ← All signals
                 </Link>
 
-                {!card ? (
+                {showSkeleton ? (
+                    <CheckTickerSkeleton ticker={upper} />
+                ) : !card ? (
                     <div className="mt-10 rounded-2xl bg-white p-8 text-center ring-1 ring-slate-200">
                         <h1 className="text-xl font-semibold text-slate-900">No signal for {upper}</h1>
                         <p className="mt-2 text-sm text-slate-600">

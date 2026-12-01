@@ -65,10 +65,10 @@ export function ConsumerBuzzFeed({ ticker, receipts }: ConsumerBuzzFeedProps) {
 
     return (
         <section className="mt-10">
-            <h2 className="text-lg font-semibold text-slate-900">Consumer Buzz Feed</h2>
+            <h2 className="text-lg font-semibold text-slate-900">Real consumer proof</h2>
             <p className="mt-1 text-sm text-slate-600">
-                Live receipts from Reddit, TikTok, Instagram, and Facebook for {ticker} —
-                investing-sub threads are excluded.
+                Gatekeeper-filtered receipts from Reddit, TikTok, Instagram, and Facebook for{" "}
+                {ticker} — investing-sub threads are excluded.
             </p>
 
             <div className="mt-4 flex flex-wrap gap-2">
@@ -76,6 +76,8 @@ export function ConsumerBuzzFeed({ ticker, receipts }: ConsumerBuzzFeedProps) {
                     const count = id === "all" ? counts.all : counts[id];
                     const active = platform === id;
                     const label = id === "all" ? `All (${counts.all})` : `${id} (${count})`;
+                    // Hide empty platform pills except All.
+                    if (id !== "all" && count === 0) return null;
                     return (
                         <button
                             key={id}
@@ -144,7 +146,7 @@ export function ConsumerBuzzFeed({ ticker, receipts }: ConsumerBuzzFeedProps) {
                         >
                             {expanded
                                 ? "Show fewer receipts"
-                                : `Show all ${filtered.length} consumer receipts`}
+                                : `Show all ${filtered.length} receipts`}
                         </button>
                     )}
                 </>

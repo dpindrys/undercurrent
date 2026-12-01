@@ -75,7 +75,8 @@ function resolveCurrentPrice(signal: LiveSignalRow): number | undefined {
 function resolveInvestorChatter(signal: LiveSignalRow): number {
     const fromColumn = Number(signal.investor_chatter_score);
     if (Number.isFinite(fromColumn)) return clampScore(fromColumn);
-    const fromSpark = Number(signal.sparkline_data?.investor_chatter_score);
+    const spark = resolveSparklineData(signal.sparkline_data);
+    const fromSpark = Number(spark?.investor_chatter_score);
     if (Number.isFinite(fromSpark)) return clampScore(fromSpark);
     return 0;
 }
@@ -85,16 +86,41 @@ function asCount(value: unknown): number {
     return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
 }
 
-function resolveSocialSources(signal: LiveSignalRow): SocialSources {
-    const raw = signal.social_sources ?? signal.sparkline_data?.social_sources ?? null;
+function parseSocialSources(raw: unknown): SocialSources | null {
+    if (!raw) return null;
+    let value = raw;
+    if (typeof value === "string") {
+        try {
+            value = JSON.parse(value);
+        } catch {
+            return null;
+        }
+    }
+    if (typeof value !== "object") return null;
+    const obj = value as Record<string, unknown>;
     return {
-        reddit: asCount(raw?.reddit),
-        tiktok: asCount(raw?.tiktok),
-        instagram: asCount(raw?.instagram),
-        facebook: asCount(raw?.facebook),
-        investor_subs: asCount(raw?.investor_subs),
-        trends: asCount(raw?.trends),
+        reddit: asCount(obj.reddit),
+        tiktok: asCount(obj.tiktok),
+        instagram: asCount(obj.instagram),
+        facebook: asCount(obj.facebook),
+        investor_subs: asCount(obj.investor_subs),
+        trends: asCount(obj.trends),
     };
+}
+
+function resolveSocialSources(signal: LiveSignalRow): SocialSources {
+    const spark = resolveSparklineData(signal.sparkline_data);
+    return (
+        parseSocialSources(signal.social_sources) ??
+        parseSocialSources(spark?.social_sources) ?? {
+            reddit: 0,
+            tiktok: 0,
+            instagram: 0,
+            facebook: 0,
+            investor_subs: 0,
+            trends: 0,
+        }
+    );
 }
 
 /** Backfill platform counts from live receipt sources when social_sources is empty. */
@@ -131,7 +157,8 @@ function resolveMarketCapTier(raw: string | null | undefined): MarketCapTier {
 }
 
 function resolveUpdatedAt(signal: LiveSignalRow): string | undefined {
-    const fromSpark = signal.sparkline_data?.updated_at;
+    const spark = resolveSparklineData(signal.sparkline_data);
+    const fromSpark = spark?.updated_at;
     if (typeof fromSpark === "string" && fromSpark.trim()) return fromSpark.trim();
     return undefined;
 }

@@ -91,10 +91,23 @@ export async function fetchLiveTickerStock(ticker: string): Promise<Stock | null
         .from("receipts")
         .select("ticker, signal_date, signal_type, source, quote_text, url")
         .eq("ticker", upper)
-        .eq("signal_date", signal.signal_date);
+        .eq("signal_date", signal.signal_date)
+        .limit(50);
 
     if (receiptsError) {
         console.error("fetchLiveTickerStock receipts error", upper, receiptsError);
+    }
+
+    // Normalize sparkline_data if PostgREST returned a JSON string.
+    if (typeof signal.sparkline_data === "string") {
+        try {
+            signal = {
+                ...signal,
+                sparkline_data: JSON.parse(signal.sparkline_data) as LiveSignalRow["sparkline_data"],
+            };
+        } catch {
+            signal = { ...signal, sparkline_data: null };
+        }
     }
 
     return mapLiveSignalToStock(signal, (receipts ?? []) as LiveReceiptRow[]);
