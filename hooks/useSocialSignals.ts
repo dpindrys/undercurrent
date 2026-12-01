@@ -2,7 +2,12 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { stocksByTicker } from "@/src/data";
-import { mapLiveSignalToStock, mergeLiveWithMock, type LiveReceiptRow, type LiveSignalRow } from "@/src/lib/mapLiveSignals";
+import {
+    mapLiveSignalToStock,
+    mergeLiveWithMock,
+    type LiveReceiptRow,
+    type LiveSignalRow,
+} from "@/src/lib/mapLiveSignals";
 import type { SectorFilterId } from "@/src/types/sector";
 import type { Stock } from "@/src/types/stock";
 import { createBrowserSupabaseClient } from "@/lib/supabase";
@@ -20,17 +25,13 @@ export interface UseSocialSignalsResult {
 }
 
 const MOCK_STOCKS = Object.values(stocksByTicker);
+/** Pull recent signal rows so a partial --test refresh never drops older live tickers to mock. */
+const SIGNAL_LOOKBACK_DAYS = 21;
 
-async function fetchLatestSignalDate(client: NonNullable<ReturnType<typeof createBrowserSupabaseClient>>) {
-    const { data, error } = await client
-        .from("daily_signals")
-        .select("signal_date")
-        .order("signal_date", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-    if (error) throw error;
-    return (data?.signal_date as string | undefined) ?? null;
+function lookbackDateISO(days: number): string {
+    const d = new Date();
+    d.setUTCDate(d.getUTCDate() - days);
+    return d.toISOString().slice(0, 10);
 }
 
 const SIGNAL_SELECT_BASE = `
@@ -87,12 +88,11 @@ const SIGNAL_SELECT_BASE_NO_TIER = `
             )
           `;
 
-async function fetchSignalsForDate(
+async function fetchSignalsSince(
     client: NonNullable<ReturnType<typeof createBrowserSupabaseClient>>,
-    signalDate: string,
+    sinceDate: string,
 ) {
     // Prefer optional columns when present; fall back if schema hasn't been upgraded yet.
-    // investor_chatter_score + social_sources also live in sparkline_data as durable fallbacks.
     const selectAttempts = [
         `current_price, investor_chatter_score, social_sources, ${SIGNAL_SELECT_BASE}`,
         `current_price, investor_chatter_score, ${SIGNAL_SELECT_BASE}`,
@@ -105,7 +105,11 @@ async function fetchSignalsForDate(
 
     let lastError: { message?: string } | null = null;
     for (const select of selectAttempts) {
-        const result = await client.from("daily_signals").select(select).eq("signal_date", signalDate);
+        const result = await client
+            .from("daily_signals")
+            .select(select)
+            .gte("signal_date", sinceDate)
+            .order("signal_date", { ascending: false });
         if (!result.error) {
             return (result.data ?? []) as unknown as LiveSignalRow[];
         }
@@ -123,14 +127,26 @@ async function fetchSignalsForDate(
     throw lastError ?? new Error("Failed to load daily_signals");
 }
 
-async function fetchReceiptsForDate(
+/** Keep the newest row per ticker (assumes rows are ordered signal_date DESC). */
+function latestSignalPerTicker(rows: LiveSignalRow[]): LiveSignalRow[] {
+    const latest = new Map<string, LiveSignalRow>();
+    for (const row of rows) {
+        const ticker = String(row.ticker || "").toUpperCase();
+        if (!ticker || latest.has(ticker)) continue;
+        latest.set(ticker, row);
+    }
+    return Array.from(latest.values());
+}
+
+async function fetchReceiptsForDates(
     client: NonNullable<ReturnType<typeof createBrowserSupabaseClient>>,
-    signalDate: string,
+    signalDates: string[],
 ) {
+    if (signalDates.length === 0) return [] as LiveReceiptRow[];
     const { data, error } = await client
         .from("receipts")
         .select("ticker, signal_date, signal_type, source, quote_text, url")
-        .eq("signal_date", signalDate);
+        .in("signal_date", signalDates);
 
     if (error) throw error;
     return (data ?? []) as LiveReceiptRow[];
@@ -160,8 +176,11 @@ export function useSocialSignals(sectorId: SectorFilterId = "all"): UseSocialSig
             }
 
             try {
-                const latestDate = await fetchLatestSignalDate(client);
-                if (!latestDate) {
+                const since = lookbackDateISO(SIGNAL_LOOKBACK_DAYS);
+                const recentSignals = await fetchSignalsSince(client, since);
+                const signals = latestSignalPerTicker(recentSignals);
+
+                if (signals.length === 0) {
                     if (!cancelled) {
                         setLiveStocks([]);
                         setSignalDate(null);
@@ -169,25 +188,32 @@ export function useSocialSignals(sectorId: SectorFilterId = "all"): UseSocialSig
                     return;
                 }
 
-                const [signals, receipts] = await Promise.all([
-                    fetchSignalsForDate(client, latestDate),
-                    fetchReceiptsForDate(client, latestDate),
-                ]);
+                const dates = [...new Set(signals.map((s) => s.signal_date).filter(Boolean))];
+                const receipts = await fetchReceiptsForDates(client, dates);
 
-                const receiptsByTicker = new Map<string, LiveReceiptRow[]>();
+                const receiptsByTickerDate = new Map<string, LiveReceiptRow[]>();
                 for (const receipt of receipts) {
-                    const list = receiptsByTicker.get(receipt.ticker) ?? [];
+                    const key = `${String(receipt.ticker).toUpperCase()}|${receipt.signal_date}`;
+                    const list = receiptsByTickerDate.get(key) ?? [];
                     list.push(receipt);
-                    receiptsByTicker.set(receipt.ticker, list);
+                    receiptsByTickerDate.set(key, list);
                 }
 
                 const mapped = signals
-                    .map((signal) => mapLiveSignalToStock(signal, receiptsByTicker.get(signal.ticker) ?? []))
+                    .map((signal) => {
+                        const key = `${String(signal.ticker).toUpperCase()}|${signal.signal_date}`;
+                        return mapLiveSignalToStock(signal, receiptsByTickerDate.get(key) ?? []);
+                    })
                     .filter((stock): stock is Stock => stock !== null);
+
+                const newestDate = signals.reduce(
+                    (max, row) => (row.signal_date > max ? row.signal_date : max),
+                    signals[0]?.signal_date ?? "",
+                );
 
                 if (!cancelled) {
                     setLiveStocks(mapped);
-                    setSignalDate(latestDate);
+                    setSignalDate(newestDate || null);
                 }
             } catch (err) {
                 if (!cancelled) {

@@ -39,17 +39,23 @@ export function DiscoveryPage() {
     const [filters, setFilters] = useState<DiscoveryFilterState>(DEFAULT_FILTERS);
     const [sort, setSort] = useState<SortMode>("highest-buzz");
 
-    const cards = useMemo(() => stocks.map(mapStockToSignalCard), [stocks]);
+    // Homepage only shows live pipeline tickers — never mock stubs with "—" prices.
+    const liveStocks = useMemo(
+        () => (isLive ? stocks.filter((s) => s.isLive) : stocks),
+        [stocks, isLive],
+    );
+    const cards = useMemo(() => liveStocks.map(mapStockToSignalCard), [liveStocks]);
     const visible = useMemo(
         () => filterAndSortCards(cards, { spectrum: "all", filters, sort }),
         [cards, filters, sort],
     );
+    const brandCount = isLive ? liveTickerCount : cards.length;
 
     const updatedPill =
         lastUpdatedAt != null
-            ? `Updated intradaday · ${formatIntradayTime(lastUpdatedAt)}`
+            ? `Updated intraday · ${formatIntradayTime(lastUpdatedAt)}`
             : signalDate
-              ? `Updated intradaday · ${signalDate}`
+              ? `Updated intraday · ${signalDate}`
               : null;
 
     const statusLine = isLoading
@@ -74,7 +80,7 @@ export function DiscoveryPage() {
                     </h1>
                     <p className="mt-4 text-base leading-relaxed text-slate-700 sm:text-lg">
                         Tracking real-world consumer buzz against 30-day stock moves across{" "}
-                        {cards.length || 61} consumer brands.
+                        {brandCount || "…"} consumer brands.
                     </p>
                     <div className="mt-8">
                         <BrandSearch cards={cards} />

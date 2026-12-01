@@ -1,5 +1,6 @@
 /** Consumer brand domains for logo lookups (mirrors scripts/tickers.json). */
 export const TICKER_DOMAINS: Record<string, string> = {
+    "AAPL": "apple.com",
     "ANF": "abercrombie.com",
     "ASO": "academy.com",
     "ASTS": "ast-science.com",
@@ -13,6 +14,7 @@ export const TICKER_DOMAINS: Record<string, string> = {
     "CHWY": "chewy.com",
     "CMG": "chipotle.com",
     "COOK": "traeger.com",
+    "COST": "costco.com",
     "CROX": "crocs.com",
     "CRSR": "corsair.com",
     "DECK": "hoka.com",
@@ -29,12 +31,14 @@ export const TICKER_DOMAINS: Record<string, string> = {
     "GRMN": "garmin.com",
     "HAS": "hasbro.com",
     "HIMS": "forhims.com",
+    "IPAR": "interparfumsusa.com",
     "LOGI": "logitech.com",
     "LULU": "lululemon.com",
     "LUNR": "intuitivemachines.com",
     "MAT": "mattel.com",
     "NBIS": "nebius.com",
     "NFLX": "netflix.com",
+    "NKE": "nike.com",
     "ODD": "odditybeauty.com",
     "ONON": "on.com",
     "OTLY": "oatly.com",
@@ -61,7 +65,7 @@ export const TICKER_DOMAINS: Record<string, string> = {
     "WRBY": "warbyparker.com",
     "WSM": "williams-sonoma.com",
     "YETI": "yeti.com",
-};
+}
 
 export function resolveTickerDomain(ticker: string, domain?: string | null): string | null {
     const fromLive = domain?.trim();

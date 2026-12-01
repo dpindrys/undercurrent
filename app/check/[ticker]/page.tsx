@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { CheckTickerPage } from "@/src/components/discovery/CheckTickerPage";
+import { fetchLiveTickerStock } from "@/src/lib/fetchLiveTicker";
 
 interface PageProps {
     params: Promise<{ ticker: string }>;
@@ -16,5 +17,6 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function CheckPage({ params }: PageProps) {
     const { ticker } = await params;
-    return <CheckTickerPage ticker={ticker} />;
+    const stock = await fetchLiveTickerStock(ticker);
+    return <CheckTickerPage ticker={ticker} initialStock={stock} />;
 }

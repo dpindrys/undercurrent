@@ -49,10 +49,25 @@ export interface LiveSignalRow {
     tickers?: LiveTickerRow | LiveTickerRow[] | null;
 }
 
+function resolveSparklineData(
+    spark: LiveSignalRow["sparkline_data"] | string | null | undefined,
+): LiveSignalRow["sparkline_data"] | null {
+    if (!spark) return null;
+    if (typeof spark === "string") {
+        try {
+            return JSON.parse(spark) as LiveSignalRow["sparkline_data"];
+        } catch {
+            return null;
+        }
+    }
+    return spark;
+}
+
 function resolveCurrentPrice(signal: LiveSignalRow): number | undefined {
     const fromColumn = Number(signal.current_price);
     if (Number.isFinite(fromColumn) && fromColumn > 0) return fromColumn;
-    const fromSpark = Number(signal.sparkline_data?.current_price);
+    const spark = resolveSparklineData(signal.sparkline_data);
+    const fromSpark = Number(spark?.current_price);
     if (Number.isFinite(fromSpark) && fromSpark > 0) return fromSpark;
     return undefined;
 }
@@ -80,6 +95,31 @@ function resolveSocialSources(signal: LiveSignalRow): SocialSources {
         investor_subs: asCount(raw?.investor_subs),
         trends: asCount(raw?.trends),
     };
+}
+
+/** Backfill platform counts from live receipt sources when social_sources is empty. */
+function enrichSocialSourcesFromReceipts(
+    sources: SocialSources,
+    receipts: LiveReceiptRow[],
+): SocialSources {
+    const hasAny =
+        sources.reddit + sources.tiktok + sources.instagram + sources.facebook + (sources.trends ?? 0) >
+        0;
+    if (hasAny || receipts.length === 0) return sources;
+
+    const next: SocialSources = { ...sources };
+    for (const receipt of receipts) {
+        if (/investor\s*buzz/i.test(receipt.signal_type || "")) continue;
+        const source = (receipt.source || "").trim().toLowerCase();
+        if (source === "reddit" || source.startsWith("r/")) next.reddit += 1;
+        else if (source.includes("tiktok")) next.tiktok += 1;
+        else if (source.includes("instagram")) next.instagram += 1;
+        else if (source.includes("facebook")) next.facebook += 1;
+        else if (source.includes("google") || source.includes("trends")) {
+            next.trends = (next.trends ?? 0) + 1;
+        }
+    }
+    return next;
 }
 
 function resolveMarketCapTier(raw: string | null | undefined): MarketCapTier {
@@ -135,8 +175,17 @@ export function priceChangeToRunUp(priceChange30d: number): number {
 
 function resolveTicker(signal: LiveSignalRow): LiveTickerRow | null {
     const raw = signal.tickers;
-    if (!raw) return null;
-    return Array.isArray(raw) ? raw[0] ?? null : raw;
+    const joined = Array.isArray(raw) ? raw[0] ?? null : raw;
+    if (joined?.ticker) return joined;
+    // Join can be missing under RLS / schema cache — still map the live row.
+    const ticker = String(signal.ticker || "").trim().toUpperCase();
+    if (!ticker) return null;
+    return {
+        ticker,
+        company: ticker,
+        category: "",
+        materiality_score: 50,
+    };
 }
 
 export function mapLiveSignalToStock(signal: LiveSignalRow, receipts: LiveReceiptRow[]): Stock | null {
@@ -154,7 +203,6 @@ export function mapLiveSignalToStock(signal: LiveSignalRow, receipts: LiveReceip
     const parityScore = clampScore(Number(signal.parity_score) || 0);
     const alphaGapScore = clampScore(Number(signal.alpha_gap_score) || 0);
     const investorChatterScore = resolveInvestorChatter(signal);
-    const socialSources = resolveSocialSources(signal);
     const materiality = clampScore(Number(tickerMeta.materiality_score) || mock?.parityScore || 50);
     const hasInsiderBuy = Boolean(signal.has_insider_buy);
 
@@ -165,6 +213,10 @@ export function mapLiveSignalToStock(signal: LiveSignalRow, receipts: LiveReceip
         quote: String(receipt.quote_text ?? "").trim(),
         url: receipt.url || undefined,
     }));
+    const socialSources = enrichSocialSourcesFromReceipts(
+        resolveSocialSources(signal),
+        receipts,
+    );
 
     const demandSignals =
         mock?.demandSignals?.length
@@ -228,7 +280,22 @@ export function mergeLiveWithMock(liveStocks: Stock[], mockStocks: Stock[]): Sto
     if (liveStocks.length === 0) return mockStocks;
 
     const byTicker = new Map<string, Stock>();
-    for (const stock of mockStocks) byTicker.set(stock.ticker, stock);
+    for (const stock of mockStocks) {
+        // Never show hardcoded profile quotes once a live feed is available.
+        byTicker.set(stock.ticker, {
+            ...stock,
+            socialReceipts: [],
+            socialSources: {
+                reddit: 0,
+                tiktok: 0,
+                instagram: 0,
+                facebook: 0,
+                investor_subs: 0,
+                trends: 0,
+            },
+            isLive: false,
+        });
+    }
     for (const stock of liveStocks) byTicker.set(stock.ticker, stock);
     return Array.from(byTicker.values());
 }

@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -22,8 +23,9 @@ from supabase import Client, create_client
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TEST_TICKERS = ["ELF", "CELH", "ONON", "CAVA", "DUOL", "ASTS", "RKLB", "DECK", "WING", "RBLX"]
 QUICK_TEST_TICKERS = ["DECK", "ELF", "ONON", "CAVA", "RBLX"]
-REDDIT_SLEEP_SEC = 1.5
-DDGS_SLEEP_SEC = 1.2
+REDDIT_SLEEP_SEC = 0.4
+DDGS_SLEEP_SEC = 0.4
+PIPELINE_MAX_WORKERS = 5
 USER_AGENT = "undercurrent-pipeline/1.0 (social-arbitrage research; local)"
 SOCIAL_PLATFORMS = (
     ("tiktok.com", "TikTok"),
@@ -87,9 +89,12 @@ SIZING_ONLY_PATTERNS = [
 ]
 RECEIPT_MIN_CHARS = 60
 RECEIPT_MAX_CHARS = 160
-# Non-LLM fallback: accept short but real consumer receipts (>=30 chars).
-RECEIPT_HEURISTIC_MIN_CHARS = 30
-# Explicit CS/defect complaints only — used by the loose heuristic gatekeeper.
+# Fast heuristic gatekeeper: keep short-but-real consumer receipts (>=35 chars).
+RECEIPT_HEURISTIC_MIN_CHARS = 35
+# Persist up to this many Gatekeeper-filtered consumer quotes per ticker.
+RECEIPT_STORE_LIMIT = 50
+REDDIT_SEARCH_LIMIT = 50
+# Explicit CS/defect complaints — used by the loose heuristic gatekeeper.
 HEURISTIC_COMPLAINT_PATTERNS = [
     r"\brefund\b",
     r"\bhorrid\b",
@@ -188,7 +193,7 @@ def load_env() -> dict[str, str | None]:
     if not serpapi:
         print(
             "SERPAPI_KEY is not set — TikTok/Instagram/Facebook will use DuckDuckGo "
-            "(duckduckgo-search / ddgs) fallback with weekly timelimit."
+            "(duckduckgo-search / ddgs) fallback with monthly timelimit."
         )
     if not openai_key and not anthropic_key:
         print(
@@ -638,7 +643,7 @@ def reddit_search_official(subreddit: str, keyword: str) -> list[dict[str, Any]]
         "restrict_sr": "1",
         "t": "month",
         "sort": "relevance",
-        "limit": "25",
+        "limit": str(REDDIT_SEARCH_LIMIT),
     }
     payload = _reddit_get_json(url, params)
     if not payload:
@@ -654,7 +659,7 @@ def reddit_search_general(keyword: str) -> list[dict[str, Any]]:
         "q": keyword,
         "sort": "relevance",
         "t": "month",
-        "limit": "25",
+        "limit": str(REDDIT_SEARCH_LIMIT),
         "type": "link",
     }
     payload = _reddit_get_json(url, params)
@@ -672,7 +677,7 @@ def reddit_search_arctic(subreddit: str, keyword: str, days: int = 30) -> list[d
         "subreddit": subreddit,
         "query": keyword,
         "after": after,
-        "limit": 25,
+        "limit": REDDIT_SEARCH_LIMIT,
         "sort": "desc",
     }
     try:
@@ -839,18 +844,18 @@ def fetch_serpapi_site_hits(
     site: str,
     api_key: str,
 ) -> list[dict[str, Any]]:
-    """Google site: search via SerpApi for the past week (tbs=qdr:w)."""
+    """Google site: search via SerpApi for the past month (tbs=qdr:m)."""
     params = {
         "engine": "google",
         "q": f'site:{site} "{keyword}"',
-        "tbs": "qdr:w",
-        "num": "10",
+        "tbs": "qdr:m",
+        "num": "20",
         "api_key": api_key,
     }
     try:
         with httpx.Client(timeout=30.0) as http:
             resp = http.get(SERPAPI_BASE, params=params)
-            time.sleep(0.6)
+            time.sleep(0.4)
             if resp.status_code >= 400:
                 print(f"  SerpApi {site} lookup failed ({resp.status_code})")
                 return []
@@ -901,14 +906,14 @@ def _get_ddgs_client() -> Any | None:
 
 
 def fetch_ddgs_site_hits(keyword: str, site: str) -> list[dict[str, Any]]:
-    """Weekly site: search via DuckDuckGo (timelimit=w) with polite rate-limiting."""
+    """Monthly site: search via DuckDuckGo (timelimit=m) with polite rate-limiting."""
     client = _get_ddgs_client()
     if client is None:
         return []
     query = f'site:{site} "{keyword}"'
     hits: list[dict[str, Any]] = []
     try:
-        rows = list(client.text(query, timelimit="w", max_results=10) or [])
+        rows = list(client.text(query, timelimit="m", max_results=25) or [])
         time.sleep(DDGS_SLEEP_SEC)
     except Exception as exc:  # noqa: BLE001
         print(f"  DDGS {site} error: {exc}")
@@ -939,9 +944,9 @@ def fetch_social_video_signals(
     serpapi_key: str | None,
 ) -> tuple[int, list[dict[str, Any]], dict[str, int]]:
     """
-    TikTok + Instagram + Facebook weekly hit velocity.
-    Prefer SerpApi Google site search; otherwise DuckDuckGo weekly fallback.
-    Returns (score 0–100, top public post receipts, platform counts).
+    TikTok + Instagram + Facebook mention velocity + receipt extraction.
+    Prefer SerpApi Google site search; otherwise DuckDuckGo monthly fallback.
+    Returns (score 0–100, public post receipts with titles/snippets/URLs, platform counts).
     """
     empty_counts = {"tiktok": 0, "instagram": 0, "facebook": 0}
     primary = next((k for k in keywords if k and str(k).strip()), None)
@@ -954,12 +959,20 @@ def fetch_social_video_signals(
         "Facebook": [],
     }
     provider = "serpapi" if serpapi_key else "ddgs"
-    for site, label in SOCIAL_PLATFORMS:
+
+    def _fetch_one(site_label: tuple[str, str]) -> tuple[str, list[dict[str, Any]]]:
+        site, label = site_label
         if serpapi_key:
             hits = fetch_serpapi_site_hits(primary, site, serpapi_key)
         else:
             hits = fetch_ddgs_site_hits(primary, site)
-        by_platform[label] = hits
+        for hit in hits:
+            hit["source"] = label
+        return label, hits
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for label, hits in pool.map(_fetch_one, SOCIAL_PLATFORMS):
+            by_platform[label] = hits
 
     counts = {
         "tiktok": len(by_platform["TikTok"]),
@@ -977,10 +990,9 @@ def fetch_social_video_signals(
     )
     score = clamp(hit_count * 10 + presence_bonus)
 
-    # Prefer TikTok/Instagram links in receipts; Facebook counts still feed momentum.
-    preferred = dedupe_posts(by_platform["TikTok"] + by_platform["Instagram"])
-    ranked = sorted(preferred or all_hits, key=lambda p: p.get("score") or 0, reverse=True)
-    receipts = ranked[:4]
+    # Keep TikTok / Instagram / Facebook titles+snippets+URLs for the Gatekeeper.
+    ranked = sorted(all_hits, key=lambda p: p.get("score") or 0, reverse=True)
+    receipts = ranked[:RECEIPT_STORE_LIMIT]
     if hit_count:
         print(
             f"  social video via {provider}: "
@@ -1031,7 +1043,7 @@ def _clip_receipt_quote(text: str) -> str:
 
 
 def heuristic_reject_reason(post: dict[str, Any], keywords: list[str]) -> str | None:
-    """Loose non-LLM reject: only drop missing quotes and explicit CS complaints."""
+    """Fast non-LLM reject: drop missing quotes, CS complaints, and spam."""
     del keywords  # kept for call-site compatibility
     quote = (post.get("quote_text") or "").strip()
     body = (post.get("body") or quote).strip()
@@ -1040,6 +1052,8 @@ def heuristic_reject_reason(post: dict[str, Any], keywords: list[str]) -> str | 
         return "missing quote/url"
     if any(re.search(pat, blob) for pat in HEURISTIC_COMPLAINT_PATTERNS):
         return "explicit customer-service complaint"
+    if any(re.search(pat, blob) for pat in SPAM_PATTERNS):
+        return "spam/giveaway"
     return None
 
 
@@ -1048,7 +1062,7 @@ def heuristic_gatekeeper(
     company: str,
     keywords: list[str],
 ) -> list[dict[str, Any]]:
-    """Loose non-LLM fallback: keep >=30-char consumer quotes that aren't CS complaints."""
+    """Fast non-LLM filter: keep up to 50 consumer quotes (>=35 chars, no CS/spam)."""
     del company  # kept for call-site compatibility
     scored: list[tuple[float, dict[str, Any]]] = []
     for post in posts:
@@ -1070,7 +1084,10 @@ def heuristic_gatekeeper(
         intent_score = 1.5 if has_intent((post.get("body") or quote).lower()) else 0.5
         engagement = min(post.get("score") or 0, 100) / 40.0 + min(post.get("num_comments") or 0, 50) / 25.0
         platform = consumer_platform_label(post)
-        platform_bonus = 0.3 if platform in {"TikTok", "Instagram"} else 0.0
+        # Slightly prefer social-video platforms so they surface alongside Reddit.
+        platform_bonus = (
+            0.45 if platform in {"TikTok", "Instagram"} else 0.35 if platform == "Facebook" else 0.0
+        )
         total = length_score + intent_score + engagement + platform_bonus
         enriched = dict(post)
         enriched["quote_text"] = quote
@@ -1082,17 +1099,47 @@ def heuristic_gatekeeper(
         scored.append((total, enriched))
 
     scored.sort(key=lambda item: item[0], reverse=True)
-    out: list[dict[str, Any]] = []
+    return _interleave_platform_receipts(scored, RECEIPT_STORE_LIMIT)
+
+
+def _interleave_platform_receipts(
+    scored: list[tuple[float, dict[str, Any]]],
+    limit: int,
+) -> list[dict[str, Any]]:
+    """
+    Round-robin across Reddit / TikTok / Instagram / Facebook so social-video
+    quotes appear near the top alongside Reddit instead of being buried.
+    """
+    buckets: dict[str, list[dict[str, Any]]] = {
+        "Reddit": [],
+        "TikTok": [],
+        "Instagram": [],
+        "Facebook": [],
+        "Other": [],
+    }
     seen: set[str] = set()
     for _, post in scored:
         key = (post.get("quote_text") or "").lower()
         if not key or key in seen:
             continue
-        seen.add(key)
         if len(post.get("quote_text") or "") < RECEIPT_HEURISTIC_MIN_CHARS:
             continue
-        out.append(post)
-        if len(out) >= 3:
+        seen.add(key)
+        label = consumer_platform_label(post)
+        buckets[label if label in buckets else "Other"].append(post)
+
+    out: list[dict[str, Any]] = []
+    order = ["TikTok", "Instagram", "Facebook", "Reddit", "Other"]
+    while len(out) < limit:
+        progressed = False
+        for label in order:
+            if not buckets[label]:
+                continue
+            out.append(buckets[label].pop(0))
+            progressed = True
+            if len(out) >= limit:
+                break
+        if not progressed:
             break
     return out
 
@@ -1254,18 +1301,14 @@ def apply_receipt_gatekeeper(
     openai_key: str | None,
     anthropic_key: str | None,
 ) -> list[dict[str, Any]]:
-    """Unified cross-platform quality filter before writing receipts."""
-    llm_out = llm_receipt_gatekeeper(
-        posts,
-        company=company,
-        ticker=ticker,
-        keywords=keywords,
-        openai_key=openai_key,
-        anthropic_key=anthropic_key,
-    )
-    if llm_out is not None:
-        print(f"  gatekeeper(llm): kept {len(llm_out)} receipt(s)")
-        return llm_out
+    """
+    Cross-platform quality filter before writing receipts.
+
+    Always runs the fast heuristic path so we can store up to 50 quotes with
+    near-zero API cost. Optional LLM keys are ignored here (kept for call-site
+    compatibility / future re-ranking).
+    """
+    del ticker, openai_key, anthropic_key  # call-site compatibility
     heuristic = heuristic_gatekeeper(posts, company, keywords)
     print(f"  gatekeeper(heuristic): kept {len(heuristic)} receipt(s)")
     return heuristic
@@ -1289,7 +1332,7 @@ def fetch_google_trends(keywords: list[str]) -> list[float]:
         pytrends = TrendReq(hl="en-US", tz=360)
         pytrends.build_payload(terms, timeframe="today 1-m")
         frame = pytrends.interest_over_time()
-        time.sleep(1.0)
+        time.sleep(0.4)
         if frame is None or frame.empty:
             return []
         value_cols = [c for c in frame.columns if c != "isPartial"]
@@ -1314,17 +1357,19 @@ def compute_social_metrics(
     active_subs: set[str] = set()
     mention_score = 0.0
 
-    # 1) Subreddit-scoped searches (curated consumer communities).
-    for sub in subreddits:
-        for keyword in keywords:
-            posts = reddit_search(sub, keyword)
+    # 1) Subreddit-scoped + general Reddit searches in parallel.
+    def _reddit_sub(pair: tuple[str, str]) -> tuple[str, list[dict[str, Any]]]:
+        sub, keyword = pair
+        return sub, reddit_search(sub, keyword)
+
+    sub_jobs = [(sub, kw) for sub in subreddits for kw in keywords]
+    with ThreadPoolExecutor(max_workers=PIPELINE_MAX_WORKERS) as pool:
+        for sub, posts in pool.map(_reddit_sub, sub_jobs):
             if posts:
                 active_subs.add(sub)
             collected.extend(posts)
-
-    # 2) General Reddit search — catches demand outside curated subs.
-    for keyword in keywords:
-        collected.extend(reddit_search_general(keyword))
+        for posts in pool.map(reddit_search_general, keywords):
+            collected.extend(posts)
 
     # Strip finance-sub leaks from consumer buying buzz (handled in crowding pass).
     all_posts = [p for p in dedupe_posts(collected) if not is_finance_post(p)]
@@ -1382,8 +1427,9 @@ def compute_social_metrics(
         anthropic_key=anthropic_key,
     )
 
-    # Persist gated consumer proof + tagged investor receipts (UI filters Investor Buzz out).
-    mixed_receipts = gated_receipts + investor_receipts
+    # Persist up to 50 gated consumer proofs + tagged investor receipts (UI filters Investor Buzz).
+    consumer_kept = gated_receipts[:RECEIPT_STORE_LIMIT]
+    mixed_receipts = consumer_kept + investor_receipts
     final_receipts: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
     for post in mixed_receipts:
@@ -1757,10 +1803,28 @@ def run_prices_only(
             continue
 
         existing = fetch_existing_signal(client, ticker, signal_date)
+        # Bootstrap brand-new tickers (e.g. COST) so prices-only still writes a live quote.
         if not existing:
-            print(f"  skip {ticker}: no prior daily_signals row (run full pipeline first)")
-            skipped += 1
-            continue
+            existing = {
+                "social_velocity": 0,
+                "demand_conviction": 0,
+                "breadth": 0,
+                "investor_chatter_score": 0,
+                "has_insider_buy": False,
+                "insider_summary": None,
+                "dark_pool_summary": None,
+                "options_summary": None,
+                "social_sources": {
+                    "reddit": 0,
+                    "tiktok": 0,
+                    "instagram": 0,
+                    "facebook": 0,
+                    "investor_subs": 0,
+                    "trends": 0,
+                },
+                "sparkline_data": {},
+            }
+            print(f"  bootstrap {ticker}: no prior social row — writing prices-only seed")
 
         spark = dict(existing.get("sparkline_data") or {})
         social_velocity = int(existing.get("social_velocity") or 0)
@@ -1897,23 +1961,31 @@ def main() -> int:
     )
 
     gathered: list[dict[str, Any]] = []
-    for row in tickers:
-        try:
-            item = gather_ticker(
+    print(f"  Parallel gather with ThreadPoolExecutor(max_workers={PIPELINE_MAX_WORKERS})…")
+    with ThreadPoolExecutor(max_workers=PIPELINE_MAX_WORKERS) as pool:
+        futures = {
+            pool.submit(
+                gather_ticker,
                 row,
                 massive_key,
                 signal_date,
-                serpapi_key=serpapi_key,
-                prefetched_bars=bars_by_ticker.get(str(row["ticker"]).upper()),
-                openai_key=openai_key,
-                anthropic_key=anthropic_key,
-            )
-            if item is not None:
-                gathered.append(item)
-        except SystemExit:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            print(f"  ERROR {row.get('ticker')}: {exc}")
+                serpapi_key,
+                bars_by_ticker.get(str(row["ticker"]).upper()),
+                openai_key,
+                anthropic_key,
+            ): row
+            for row in tickers
+        }
+        for fut in as_completed(futures):
+            row = futures[fut]
+            try:
+                item = fut.result()
+                if item is not None:
+                    gathered.append(item)
+            except SystemExit:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                print(f"  ERROR {row.get('ticker')}: {exc}")
 
     print(f"\nPass 2/2: percentile-normalize Consumer Demand Strength across {len(gathered)} ticker(s)…")
     apply_cohort_normalization(gathered)

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState, type FormEvent } from "react";
-import { useSocialSignals } from "@/hooks/useSocialSignals";
+import { ConsumerBuzzFeed } from "@/src/components/discovery/ConsumerBuzzFeed";
 import { DiscoveryTopBar } from "@/src/components/discovery/DiscoveryTopBar";
 import { SignalCard } from "@/src/components/discovery/SignalCard";
 import {
@@ -12,22 +12,23 @@ import {
     buyingBuzzTierLabel,
     mapStockToSignalCard,
 } from "@/src/lib/signalCards";
+import type { Stock } from "@/src/types/stock";
 
 interface CheckTickerPageProps {
     ticker: string;
+    /** Server-fetched live row from daily_signals + receipts (+ tickers). */
+    initialStock: Stock | null;
 }
 
-export function CheckTickerPage({ ticker }: CheckTickerPageProps) {
+export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) {
     const upper = ticker.toUpperCase();
-    const { stocks, isLoading, error } = useSocialSignals("all");
     const [email, setEmail] = useState("");
     const [submitted, setSubmitted] = useState(false);
 
-    const card = useMemo(() => {
-        const stock = stocks.find((s) => s.ticker.toUpperCase() === upper);
-        return stock ? mapStockToSignalCard(stock) : null;
-    }, [stocks, upper]);
-
+    const card = useMemo(
+        () => (initialStock ? mapStockToSignalCard(initialStock) : null),
+        [initialStock],
+    );
     const buzzTier = card ? buyingBuzzTier(card.buyingBuzz) : null;
 
     function handleAlert(event: FormEvent) {
@@ -45,15 +46,11 @@ export function CheckTickerPage({ ticker }: CheckTickerPageProps) {
                     ← All signals
                 </Link>
 
-                {isLoading ? (
-                    <div className="mx-auto mt-8 aspect-[4/5] max-w-md animate-pulse rounded-2xl bg-slate-200/70" />
-                ) : !card ? (
+                {!card ? (
                     <div className="mt-10 rounded-2xl bg-white p-8 text-center ring-1 ring-slate-200">
                         <h1 className="text-xl font-semibold text-slate-900">No signal for {upper}</h1>
                         <p className="mt-2 text-sm text-slate-600">
-                            {error
-                                ? `Live feed error: ${error}`
-                                : "That ticker isn’t in today’s Undercurrent universe yet."}
+                            That ticker isn’t in the live Undercurrent universe yet.
                         </p>
                         <Link
                             href="/"
@@ -97,26 +94,37 @@ export function CheckTickerPage({ ticker }: CheckTickerPageProps) {
                                 Consumer platforms feed Buying Buzz; finance subs feed Priced In.
                             </p>
                             <div className="mt-4 flex flex-wrap gap-1.5">
-                                {card.sourcePills.length > 0 ? (
-                                    card.sourcePills.map((pill) => (
+                                {(
+                                    [
+                                        { id: "Reddit", count: card.socialSources.reddit },
+                                        { id: "TikTok", count: card.socialSources.tiktok },
+                                        { id: "Instagram", count: card.socialSources.instagram },
+                                        { id: "Facebook", count: card.socialSources.facebook },
+                                        {
+                                            id: "Google Search",
+                                            count: card.socialSources.trends ?? 0,
+                                        },
+                                    ] as const
+                                )
+                                    .filter((row) => row.count > 0)
+                                    .map((row) => (
                                         <span
-                                            key={pill}
+                                            key={row.id}
                                             className="rounded-md bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700 ring-1 ring-slate-200"
                                         >
-                                            {pill}
-                                            {pill === "Reddit" && card.socialSources.reddit > 0
-                                                ? ` · ${card.socialSources.reddit}`
-                                                : pill === "TikTok" && card.socialSources.tiktok > 0
-                                                  ? ` · ${card.socialSources.tiktok}`
-                                                  : pill === "Instagram" && card.socialSources.instagram > 0
-                                                    ? ` · ${card.socialSources.instagram}`
-                                                    : pill === "Facebook" && card.socialSources.facebook > 0
-                                                      ? ` · ${card.socialSources.facebook}`
-                                                      : ""}
+                                            {row.id} · {row.count}
                                         </span>
-                                    ))
-                                ) : (
-                                    <span className="text-sm text-slate-600">No consumer platform hits yet.</span>
+                                    ))}
+                                {[
+                                    card.socialSources.reddit,
+                                    card.socialSources.tiktok,
+                                    card.socialSources.instagram,
+                                    card.socialSources.facebook,
+                                    card.socialSources.trends ?? 0,
+                                ].every((n) => n <= 0) && (
+                                    <span className="text-sm text-slate-600">
+                                        No consumer platform hits yet.
+                                    </span>
                                 )}
                             </div>
                             <p className="mt-3 text-sm text-slate-700">
@@ -128,46 +136,7 @@ export function CheckTickerPage({ ticker }: CheckTickerPageProps) {
                             </p>
                         </section>
 
-                        <section className="mt-10">
-                            <h2 className="text-lg font-semibold text-slate-900">Real consumer proof</h2>
-                            <p className="mt-1 text-sm text-slate-600">
-                                Live receipts from tracked consumer sources for {card.ticker} — investing-sub
-                                threads are excluded.
-                            </p>
-                            {card.receipts.length === 0 ? (
-                                <p className="mt-4 rounded-xl bg-white px-4 py-3 text-sm text-slate-700 ring-1 ring-slate-200">
-                                    No non-complaint receipts for this signal date.
-                                </p>
-                            ) : (
-                                <ul className="mt-4 space-y-3">
-                                    {card.receipts.slice(0, 3).map((receipt, index) => (
-                                        <li
-                                            key={`${receipt.source}-${index}`}
-                                            className="rounded-xl bg-white px-4 py-3 ring-1 ring-slate-200"
-                                        >
-                                            <p className="text-xs font-semibold text-slate-700">
-                                                {receipt.signal} · {receipt.source}
-                                            </p>
-                                            <p className="mt-1 text-sm leading-snug text-slate-800">
-                                                {receipt.quote.trim()
-                                                    ? `“${receipt.quote.trim()}”`
-                                                    : "No quote text captured for this receipt yet."}
-                                            </p>
-                                            {receipt.url && (
-                                                <a
-                                                    href={receipt.url}
-                                                    target="_blank"
-                                                    rel="noreferrer"
-                                                    className="mt-2 inline-block text-xs font-semibold text-emerald-700 hover:underline"
-                                                >
-                                                    View source
-                                                </a>
-                                            )}
-                                        </li>
-                                    ))}
-                                </ul>
-                            )}
-                        </section>
+                        <ConsumerBuzzFeed ticker={card.ticker} receipts={card.receipts} />
 
                         <section className="mt-10 rounded-2xl bg-white p-5 ring-1 ring-slate-200">
                             <h2 className="text-lg font-semibold text-slate-900">Get an alert</h2>
@@ -179,7 +148,10 @@ export function CheckTickerPage({ ticker }: CheckTickerPageProps) {
                                     You’re on the list — we’ll email {email} when coverage spikes.
                                 </p>
                             ) : (
-                                <form className="mt-4 flex flex-col gap-2 sm:flex-row" onSubmit={handleAlert}>
+                                <form
+                                    className="mt-4 flex flex-col gap-2 sm:flex-row"
+                                    onSubmit={handleAlert}
+                                >
                                     <input
                                         type="email"
                                         required

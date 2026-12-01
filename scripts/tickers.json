@@ -774,6 +774,27 @@
     "domain": "fivebelow.com"
   },
   {
+    "ticker": "COST",
+    "company": "Costco",
+    "category": "Home & Retail",
+    "keywords": [
+      "costco",
+      "kirkland",
+      "costco find",
+      "sold out",
+      "membership"
+    ],
+    "subreddits": [
+      "Costco",
+      "Frugal",
+      "CostcoDeals"
+    ],
+    "materiality": "Viral Kirkland/seasonal drops and membership FOMO proxy warehouse traffic.",
+    "materiality_score": 78,
+    "market_cap_tier": "Large-Cap",
+    "domain": "costco.com"
+  },
+  {
     "ticker": "ASO",
     "company": "Academy Sports",
     "category": "Home & Retail",
@@ -1270,5 +1291,68 @@
     "materiality_score": 69,
     "market_cap_tier": "Small-Cap",
     "domain": "soundhound.com"
+  },
+  {
+    "ticker": "AAPL",
+    "company": "Apple",
+    "category": "Consumer Tech",
+    "keywords": [
+      "iphone",
+      "airpods",
+      "apple watch",
+      "vision pro",
+      "apple store"
+    ],
+    "subreddits": [
+      "apple",
+      "iphone",
+      "AppleWatch"
+    ],
+    "materiality": "Launch cycles and scarce colorway chatter dominate consumer conversation.",
+    "materiality_score": 70,
+    "market_cap_tier": "Large-Cap",
+    "domain": "apple.com"
+  },
+  {
+    "ticker": "IPAR",
+    "company": "Interparfums",
+    "category": "Beauty & Skincare",
+    "keywords": [
+      "interparfums",
+      "fragrance",
+      "licensed perfume",
+      "duty free",
+      "cologne"
+    ],
+    "subreddits": [
+      "fragrance",
+      "Colognes",
+      "beauty"
+    ],
+    "materiality": "Licensed fragrance drops and travel-retail restocks proxy brand demand.",
+    "materiality_score": 68,
+    "market_cap_tier": "Mid-Cap",
+    "domain": "interparfumsusa.com"
+  },
+  {
+    "ticker": "NKE",
+    "company": "Nike",
+    "category": "Apparel & Footwear",
+    "keywords": [
+      "nike",
+      "snkrs",
+      "dunk",
+      "jordan",
+      "restock"
+    ],
+    "subreddits": [
+      "sneakers",
+      "Nike",
+      "Repsneakers"
+    ],
+    "materiality": "Collab drops and SNKRS scarcity language remain the primary demand signal.",
+    "materiality_score": 72,
+    "market_cap_tier": "Large-Cap",
+    "domain": "nike.com"
   }
 ]
