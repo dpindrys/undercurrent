@@ -105,6 +105,22 @@ HEURISTIC_COMPLAINT_PATTERNS = [
     r"\bhorrid\b",
     r"\bbroken\b",
 ]
+# Negative reviews / rants must never surface as Unpriced Buzz proof.
+NEGATIVE_SENTIMENT_PATTERNS = [
+    r"\bworst\b",
+    r"\bterrible\b",
+    r"\bawful\b",
+    r"\btrash\b",
+    r"\bboycott\w*",
+    r"\bunplayable\b",
+    r"\bwaste of money\b",
+    r"\bdisappointed\b",
+    r"\bhate this\b",
+    r"\bsucks\b",
+    r"\boverpriced\b",
+    r"\bskip this\b",
+    r"\bregret\w*",
+]
 # Finance-sub crowding → only then push priced-in (with a price confirmation).
 INVESTOR_CROWD_POSTS = 12
 INVESTOR_CROWD_UPVOTES = 1500
@@ -1186,15 +1202,81 @@ def _clip_receipt_quote(text: str) -> str:
     return (cut or cleaned[: RECEIPT_MAX_CHARS - 1]).rstrip(",;:- ") + "…"
 
 
-def heuristic_reject_reason(post: dict[str, Any], keywords: list[str]) -> str | None:
-    """Fast non-LLM reject: drop missing quotes, CS complaints, spam, and corporate boilerplate."""
-    del keywords  # kept for call-site compatibility
+def build_brand_terms(company: str, keywords: list[str], ticker: str = "") -> list[str]:
+    """Distinctive brand strings that must appear in a receipt's title/body."""
+    terms: list[str] = []
+    for raw in keywords:
+        term = str(raw or "").strip().lower()
+        if term:
+            terms.append(term)
+    clean = re.sub(
+        r"\b(inc|corp|corporation|ltd|llc|co|company|group|holdings?)\.?\b",
+        "",
+        company or "",
+        flags=re.I,
+    ).strip(" ,.")
+    if clean:
+        terms.append(clean.lower())
+    # Keep unique, prefer longer terms first for matching clarity.
+    uniq = list(dict.fromkeys(t for t in terms if t))
+    uniq.sort(key=len, reverse=True)
+    return uniq
+
+
+def term_in_text(term: str, blob: str) -> bool:
+    if not term or not blob:
+        return False
+    if len(term) <= 2:
+        return bool(re.search(rf"\b{re.escape(term)}\b", blob))
+    return term in blob
+
+
+def post_text_blob(post: dict[str, Any]) -> str:
+    return " ".join(
+        str(post.get(key) or "")
+        for key in ("title", "selftext", "quote_text", "body")
+    ).lower()
+
+
+def post_matches_brand(post: dict[str, Any], brand_terms: list[str]) -> bool:
+    """Require explicit company/keyword mention so broad-sub noise never attaches."""
+    if not brand_terms:
+        return False
+    blob = post_text_blob(post)
+    return any(term_in_text(term, blob) for term in brand_terms)
+
+
+def is_negative_sentiment(post: dict[str, Any]) -> bool:
+    blob = post_text_blob(post)
+    return any(re.search(pat, blob) for pat in NEGATIVE_SENTIMENT_PATTERNS)
+
+
+def negative_sentiment_share(posts: list[dict[str, Any]]) -> float:
+    if not posts:
+        return 0.0
+    neg = sum(1 for post in posts if is_negative_sentiment(post))
+    return neg / max(len(posts), 1)
+
+
+def heuristic_reject_reason(
+    post: dict[str, Any],
+    keywords: list[str],
+    *,
+    company: str = "",
+    brand_terms: list[str] | None = None,
+) -> str | None:
+    """Fast non-LLM reject: brand mismatch, complaints, spam, boilerplate."""
     quote = (post.get("quote_text") or "").strip()
     body = (post.get("body") or quote).strip()
     url = str(post.get("url") or "")
     blob = f"{quote}\n{body}\n{url}".lower()
     if not quote or not url:
         return "missing quote/url"
+    terms = brand_terms if brand_terms is not None else build_brand_terms(company, keywords)
+    if not post_matches_brand(post, terms):
+        return "missing brand keyword/company match"
+    if is_negative_sentiment(post):
+        return "negative sentiment / complaint"
     if is_boilerplate_receipt(quote, url):
         return "wikipedia/corporate boilerplate"
     platform = consumer_platform_label(post)
@@ -1207,12 +1289,20 @@ def heuristic_reject_reason(post: dict[str, Any], keywords: list[str]) -> str | 
     return None
 
 
-def _enrich_consumer_receipt(post: dict[str, Any]) -> dict[str, Any] | None:
+def _enrich_consumer_receipt(
+    post: dict[str, Any],
+    *,
+    brand_terms: list[str] | None = None,
+) -> dict[str, Any] | None:
     """Normalize quote/source for a consumer receipt; None if too short / missing URL."""
     if post.get("signal_type") == "Investor Buzz" or is_finance_post(post):
         return None
     url = str(post.get("url") or "").strip()
     if not url:
+        return None
+    if brand_terms is not None and not post_matches_brand(post, brand_terms):
+        return None
+    if is_negative_sentiment(post):
         return None
     raw = (post.get("quote_text") or "").strip()
     if len(raw) < RECEIPT_HEURISTIC_MIN_CHARS:
@@ -1246,16 +1336,18 @@ def heuristic_gatekeeper(
     company: str,
     keywords: list[str],
 ) -> list[dict[str, Any]]:
-    """Fast non-LLM filter: keep up to 50 consumer quotes (>=25 chars, no CS/spam)."""
-    del company  # kept for call-site compatibility
+    """Fast non-LLM filter: brand-matched positive consumer quotes only."""
+    brand_terms = build_brand_terms(company, keywords)
     scored: list[tuple[float, dict[str, Any]]] = []
     rejected = 0
     for post in posts:
-        reason = heuristic_reject_reason(post, keywords)
+        reason = heuristic_reject_reason(
+            post, keywords, company=company, brand_terms=brand_terms
+        )
         if reason:
             rejected += 1
             continue
-        enriched = _enrich_consumer_receipt(post)
+        enriched = _enrich_consumer_receipt(post, brand_terms=brand_terms)
         if enriched is None:
             rejected += 1
             continue
@@ -1277,14 +1369,21 @@ def heuristic_gatekeeper(
     return kept
 
 
-def fallback_keep_receipts(posts: list[dict[str, Any]], limit: int = RECEIPT_STORE_LIMIT) -> list[dict[str, Any]]:
+def fallback_keep_receipts(
+    posts: list[dict[str, Any]],
+    limit: int = RECEIPT_STORE_LIMIT,
+    *,
+    company: str = "",
+    keywords: list[str] | None = None,
+) -> list[dict[str, Any]]:
     """
     Last-resort keep path when the main gatekeeper returns too few quotes.
-    Still drops investor buzz + explicit CS complaints; requires >=25 chars + URL.
+    Still requires brand match + positive sentiment + URL.
     """
+    brand_terms = build_brand_terms(company, keywords or [])
     scored: list[tuple[float, dict[str, Any]]] = []
     for post in posts:
-        enriched = _enrich_consumer_receipt(post)
+        enriched = _enrich_consumer_receipt(post, brand_terms=brand_terms)
         if enriched is None:
             continue
         if any(re.search(pat, (enriched["quote_text"] or "").lower()) for pat in SPAM_PATTERNS):
@@ -1420,10 +1519,12 @@ def llm_receipt_gatekeeper(
         return []
 
     system = (
-        "You are Undercurrent's Receipt Gatekeeper. Select the strongest REAL consumer-demand "
-        "proof quotes across Reddit/TikTok/Instagram/Facebook. Reject vague titles without "
-        "context (e.g. 'Dutch Bros Crazy'), customer-service/defect complaints, generic sizing "
-        "questions, and spam/giveaway hashtags. Return JSON only."
+        "You are Undercurrent's Receipt Gatekeeper. Select only POSITIVE consumer-demand proof: "
+        "excitement, restock hunting, sell-outs, lines, repeat purchases, or 'worth it' praise. "
+        "Every quote MUST explicitly mention the company or a brand keyword. "
+        "REJECT negative reviews, bugs, 'worst/terrible/trash/hate/disappointed/overpriced' rants, "
+        "unrelated subreddit posts, vague titles without product context, CS/defect complaints, "
+        "sizing-only questions, and spam/giveaway hashtags. Return JSON only."
     )
     user = {
         "ticker": ticker,
@@ -1433,9 +1534,9 @@ def llm_receipt_gatekeeper(
             "Return up to 3 receipts as JSON: "
             '{"receipts":[{"quote":"...","platform":"Reddit|TikTok|Instagram|Facebook",'
             '"url":"https://...","signal_type":"Purchase Intent|Sell-Out Signal|Traffic Signal"}]} '
-            "Each quote must be a crisp self-contained 1–2 sentence consumer proof "
+            "Each quote must be a crisp self-contained 1–2 sentence POSITIVE consumer proof "
             f"({RECEIPT_MIN_CHARS}-{RECEIPT_MAX_CHARS} chars) naming the product, sell-out, or buying behavior. "
-            "Use only provided candidate URLs. Do not invent links."
+            "Reject any negative sentiment. Use only provided candidate URLs. Do not invent links."
         ),
         "candidates": candidates,
     }
@@ -1577,9 +1678,20 @@ def compute_social_metrics(
         for posts in pool.map(reddit_search_general, keywords):
             collected.extend(posts)
 
-    # Strip finance-sub leaks from consumer buying buzz (handled in crowding pass).
-    all_posts = [p for p in dedupe_posts(collected) if not is_finance_post(p)]
+    brand_terms = build_brand_terms(
+        company, list(ticker_row.get("keywords") or [])[:6] or keywords, ticker
+    )
+
+    # Strip finance-sub leaks + require brand match so r/vegan noise never attaches to OTLY.
+    all_posts = [
+        p
+        for p in dedupe_posts(collected)
+        if not is_finance_post(p) and post_matches_brand(p, brand_terms)
+    ]
     for post in all_posts:
+        # Negatives still counted for backlash penalty, but not for positive mention heat.
+        if is_negative_sentiment(post):
+            continue
         mention_score += 1 + min(post["score"], 50) / 10.0 + min(post.get("num_comments") or 0, 40) / 20.0
         sub = subreddit_from_post(post)
         if sub and sub in subreddits:
@@ -1597,6 +1709,11 @@ def compute_social_metrics(
     social_video_score, social_video_receipts, platform_counts = fetch_social_video_signals(
         keywords, serpapi_key
     )
+    social_video_receipts = [
+        p
+        for p in social_video_receipts
+        if post_matches_brand(p, brand_terms) and not is_negative_sentiment(p)
+    ]
 
     trends = fetch_google_trends(keywords)
     trend_avg = sum(trends) / len(trends) if trends else 0.0
@@ -1619,25 +1736,48 @@ def compute_social_metrics(
         + min(len(all_posts), 25) * 1.2
     )
 
-    demand_conviction, intent_hits = score_buying_intent(all_posts)
+    positive_posts = [p for p in all_posts if not is_negative_sentiment(p)]
+    demand_conviction, intent_hits = score_buying_intent(positive_posts)
+
+    # If majority of brand-matched posts are negative, crush buyingBuzz so backlash
+    # never paints as green Unpriced Buzz.
+    neg_share = negative_sentiment_share(all_posts)
+    if neg_share > 0.5:
+        social_velocity = clamp(social_velocity * 0.35)
+        demand_conviction = clamp(demand_conviction * 0.35)
+        print(
+            f"  negative backlash penalty: {neg_share:.0%} negative posts → "
+            f"velocity={social_velocity}, intent={demand_conviction}"
+        )
 
     # Cross-platform Receipt Gatekeeper (Reddit + TikTok/IG/FB). Investor buzz stays separate.
+    gate_keywords = list(ticker_row.get("keywords") or [])[:6] or keywords
     consumer_pool = [
         p
         for p in (all_posts + social_video_receipts)
-        if p.get("quote_text") and p.get("url") and not is_finance_post(p) and p.get("signal_type") != "Investor Buzz"
+        if p.get("quote_text")
+        and p.get("url")
+        and not is_finance_post(p)
+        and p.get("signal_type") != "Investor Buzz"
+        and post_matches_brand(p, brand_terms)
+        and not is_negative_sentiment(p)
     ]
     gated_receipts = apply_receipt_gatekeeper(
         consumer_pool,
         company=company,
         ticker=ticker,
-        keywords=list(ticker_row.get("keywords") or [])[:6] or keywords,
+        keywords=gate_keywords,
         openai_key=openai_key,
         anthropic_key=anthropic_key,
     )
     # Never leave Real Consumer Proof empty when the pool had usable quotes.
     if len(gated_receipts) < 10 and consumer_pool:
-        fallback = fallback_keep_receipts(consumer_pool, limit=RECEIPT_STORE_LIMIT)
+        fallback = fallback_keep_receipts(
+            consumer_pool,
+            limit=RECEIPT_STORE_LIMIT,
+            company=company,
+            keywords=gate_keywords,
+        )
         if len(fallback) > len(gated_receipts):
             gated_receipts = fallback
 

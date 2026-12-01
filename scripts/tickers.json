@@ -544,27 +544,6 @@
     "domain": "take2games.com"
   },
   {
-    "ticker": "EA",
-    "company": "Electronic Arts",
-    "category": "Gaming & Media",
-    "keywords": [
-      "ea sports",
-      "fc",
-      "madden",
-      "apex",
-      "ultimate team"
-    ],
-    "subreddits": [
-      "EASportsFC",
-      "Madden",
-      "apexlegends"
-    ],
-    "materiality": "Live-service and Ultimate Team engagement concentrate recurring spend.",
-    "materiality_score": 76,
-    "market_cap_tier": "Large-Cap",
-    "domain": "ea.com"
-  },
-  {
     "ticker": "LOGI",
     "company": "Logitech",
     "category": "Consumer Tech",

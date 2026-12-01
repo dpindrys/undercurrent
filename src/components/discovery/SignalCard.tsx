@@ -13,14 +13,14 @@ import {
 } from "@/src/lib/signalCards";
 import { cx } from "@/utils/cx";
 
-function bandStyles(band: SignalCardModel["band"]) {
+function bandAccent(band: SignalCardModel["band"]) {
     switch (band) {
         case "unpriced":
-            return "border-emerald-200 bg-gradient-to-b from-emerald-50 to-white";
+            return "border-t-emerald-500";
         case "catching-on":
-            return "border-amber-200 bg-gradient-to-b from-amber-50 to-white";
+            return "border-t-amber-500";
         case "priced-in":
-            return "border-rose-200 bg-gradient-to-b from-rose-50 to-white";
+            return "border-t-rose-500";
     }
 }
 
@@ -48,7 +48,7 @@ export function SignalCard({
     className,
     totalBrands = 65,
 }: SignalCardProps) {
-    const bandClass = bandStyles(card.band);
+    const accentClass = bandAccent(card.band);
     const buzzTier = buyingBuzzTier(card.buyingBuzz);
     const buzzTierLabel = buyingBuzzTierLabel(buzzTier);
     const buzzTierHint = buyingBuzzTierHint(buzzTier);
@@ -76,8 +76,8 @@ export function SignalCard({
         <article
             title={`${card.bandLabel} · ${card.pricedInPct}% priced in`}
             className={cx(
-                "flex aspect-[4/5] h-full flex-col overflow-hidden rounded-2xl border p-5 shadow-sm transition hover:shadow-md",
-                bandClass,
+                "flex aspect-[4/5] h-full flex-col overflow-hidden rounded-2xl border border-slate-200 border-t-4 bg-white p-5 shadow-sm transition hover:shadow-md",
+                accentClass,
                 className,
             )}
         >

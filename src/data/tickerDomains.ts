@@ -20,7 +20,6 @@ export const TICKER_DOMAINS: Record<string, string> = {
     "DECK": "hoka.com",
     "DKS": "dickssportinggoods.com",
     "DUOL": "duolingo.com",
-    "EA": "ea.com",
     "ELF": "elfcosmetics.com",
     "FIGS": "wearfigs.com",
     "FIVE": "fivebelow.com",

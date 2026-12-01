@@ -39,11 +39,15 @@ export function DiscoveryPage() {
     const [filters, setFilters] = useState<DiscoveryFilterState>(DEFAULT_FILTERS);
     const [sort, setSort] = useState<SortMode>("highest-buzz");
 
-    // Homepage only shows live pipeline tickers — never mock stubs with "—" prices.
-    const liveStocks = useMemo(
-        () => (isLive ? stocks.filter((s) => s.isLive) : stocks),
-        [stocks, isLive],
-    );
+    // Homepage only shows live pipeline tickers with a real share price (hide delisted EA, etc.).
+    const liveStocks = useMemo(() => {
+        const priced = (list: typeof stocks) =>
+            list.filter(
+                (s) => typeof s.currentPrice === "number" && Number.isFinite(s.currentPrice) && s.currentPrice > 0,
+            );
+        if (isLive) return priced(stocks.filter((s) => s.isLive));
+        return priced(stocks);
+    }, [stocks, isLive]);
     const cards = useMemo(() => liveStocks.map(mapStockToSignalCard), [liveStocks]);
     const visible = useMemo(
         () => filterAndSortCards(cards, { spectrum: "all", filters, sort }),

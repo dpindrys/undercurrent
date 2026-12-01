@@ -73,7 +73,7 @@ export function buildSourcePills(sources: SocialSources | undefined | null): Sou
 }
 
 const COMPLAINT_RE =
-    /\b(issue|horrid|broken|fake|fakes|defect|customer service|refund|scam|lawsuit)\b/i;
+    /\b(issue|horrid|broken|fake|fakes|defect|customer service|refund|scam|lawsuit|worst|terrible|awful|trash|boycott\w*|unplayable|waste of money|disappointed|hate this|sucks|overpriced|skip this|regret\w*)\b/i;
 
 const BOILERPLATE_RE =
     /wikipedia|wikimedia|welcome to\s+|official website|shop by departments|investor relations|stock price|yahoo finance/i;
