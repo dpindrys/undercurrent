@@ -5,11 +5,11 @@ import { useState, type MouseEvent } from "react";
 import { Share04 } from "@untitledui/icons";
 import { CompanyLogo } from "@/src/components/discovery/CompanyLogo";
 import {
+    formatConsumerBuzzMetric,
+    formatStockMovePct,
+    stockLagToneClass,
     unpricedGapAccentClass,
-    unpricedGapBadgeClass,
-    unpricedGapLabelClass,
     unpricedGapPanelClass,
-    unpricedScoreBreakdown,
     type SignalCardModel,
 } from "@/src/lib/signalCards";
 import { cx } from "@/utils/cx";
@@ -41,6 +41,8 @@ export function SignalCard({
     const [copied, setCopied] = useState(false);
     const priceLabel =
         typeof card.currentPrice === "number" ? `$${card.currentPrice.toFixed(2)}` : "—";
+    const buzzMetric = formatConsumerBuzzMetric(card.socialSources);
+    const stockMove = formatStockMovePct(card.priceChange30d);
 
     async function handleShare(event: MouseEvent) {
         event.preventDefault();
@@ -57,7 +59,7 @@ export function SignalCard({
 
     const body = (
         <article
-            title={`Unpriced score ${card.unpricedGap}/100 · ${card.unpricedGapLabel}`}
+            title={`${buzzMetric} · Stock ${stockMove} (30d)`}
             className={cx(
                 "flex aspect-[4/5] h-full flex-col overflow-hidden rounded-2xl border border-slate-200 border-t-4 bg-white p-5 shadow-sm transition hover:shadow-md",
                 accentClass,
@@ -92,33 +94,32 @@ export function SignalCard({
                     unpricedGapPanelClass(card.unpricedGapTier),
                 )}
             >
-                <div className="flex items-stretch justify-between gap-3">
-                    <div className="flex min-w-0 flex-col justify-between gap-2">
+                <p className="text-xs font-semibold tracking-[0.16em] text-slate-600 uppercase">
+                    Is Wall Street late to this?
+                </p>
+                <div className="mt-3 grid grid-cols-2 gap-3">
+                    <div className="min-w-0">
+                        <p className="text-[11px] font-semibold tracking-[0.12em] text-slate-500 uppercase">
+                            Consumer buzz
+                        </p>
+                        <p className="mt-1 text-lg leading-tight font-semibold tracking-tight text-slate-950">
+                            {buzzMetric}
+                        </p>
+                    </div>
+                    <div className="min-w-0 text-right">
+                        <p className="text-[11px] font-semibold tracking-[0.12em] text-slate-500 uppercase">
+                            Stock · 30 days
+                        </p>
                         <p
                             className={cx(
-                                "text-xs font-semibold tracking-[0.16em] uppercase",
-                                unpricedGapLabelClass(card.unpricedGapTier),
+                                "mt-1 text-lg leading-tight font-semibold tracking-tight",
+                                stockLagToneClass(card.priceChange30d),
                             )}
                         >
-                            Unpriced score
+                            {stockMove}
                         </p>
-                        <span
-                            className={cx(
-                                "inline-flex w-fit items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1",
-                                unpricedGapBadgeClass(card.unpricedGapTier),
-                            )}
-                        >
-                            {card.unpricedGapLabel}
-                        </span>
                     </div>
-                    <p className="flex items-center justify-end self-stretch text-right text-4xl leading-none font-semibold tracking-tight text-slate-950">
-                        {card.unpricedGap}
-                        <span className="text-lg font-semibold text-slate-500">/100</span>
-                    </p>
                 </div>
-                <p className="mt-2.5 text-[11px] leading-snug font-medium text-slate-600">
-                    {unpricedScoreBreakdown(card.buyingBuzz, card.priceChange30d)}
-                </p>
             </div>
 
             <div className="mt-4 min-h-0 flex-1 overflow-hidden">

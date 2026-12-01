@@ -4,7 +4,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { SearchLg } from "@untitledui/icons";
 import { CompanyLogo } from "@/src/components/discovery/CompanyLogo";
-import type { SignalCardModel } from "@/src/lib/signalCards";
+import {
+    formatConsumerBuzzMetric,
+    formatStockMovePct,
+    type SignalCardModel,
+} from "@/src/lib/signalCards";
 import { cx } from "@/utils/cx";
 
 interface BrandSearchProps {
@@ -218,7 +222,7 @@ export function BrandSearch({ cards, className }: BrandSearchProps) {
                                                 <span className="block truncate text-xs text-slate-600">
                                                     {keywordHit
                                                         ? `Matches “${keywordHit}”`
-                                                        : `Unpriced ${card.unpricedGap}/100 · ${card.unpricedGapLabel}`}
+                                                        : `${formatConsumerBuzzMetric(card.socialSources)} · Stock ${formatStockMovePct(card.priceChange30d)}`}
                                                 </span>
                                             </span>
                                         </button>

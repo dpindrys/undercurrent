@@ -11,16 +11,14 @@ import { DiscoveryTopBar } from "@/src/components/discovery/DiscoveryTopBar";
 import { stocksByTicker } from "@/src/data";
 import {
     buildGapWhySentence,
-    buyingBuzzTier,
-    buyingBuzzTierLabel,
+    formatConsumerBuzzMetric,
+    formatStockMovePct,
     gapRankExplanation,
     mapStockToSignalCard,
     plainInvestorChatterLabel,
     rankByUnpricedGap,
-    unpricedGapBadgeClass,
-    unpricedGapLabelClass,
+    stockLagToneClass,
     unpricedGapPanelClass,
-    unpricedScoreBreakdown,
 } from "@/src/lib/signalCards";
 import type { Stock } from "@/src/types/stock";
 import { cx } from "@/utils/cx";
@@ -111,7 +109,6 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
     }, [liveStock, isLoading, lookupBusy, initialStock, upper]);
 
     const card = useMemo(() => (stock ? mapStockToSignalCard(stock) : null), [stock]);
-    const buzzTier = card ? buyingBuzzTier(card.buyingBuzz) : null;
 
     const gapStanding = useMemo(() => {
         if (!card) return null;
@@ -153,15 +150,9 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
         liveTickerCount ||
         stocks.filter((s) => s.isLive).length ||
         65;
-    const moveLabel = card
-        ? `${card.priceChange30d >= 0 ? "+" : ""}${card.priceChange30d.toFixed(1)}%`
-        : "";
-    const moveTone =
-        card && card.priceChange30d < 0
-            ? "text-red-700"
-            : card && card.priceChange30d > 0
-              ? "text-emerald-700"
-              : "text-slate-900";
+    const moveLabel = card ? formatStockMovePct(card.priceChange30d) : "";
+    const moveTone = card ? stockLagToneClass(card.priceChange30d) : "text-slate-900";
+    const buzzMetric = card ? formatConsumerBuzzMetric(card.socialSources) : "";
     const priceLabel =
         card && typeof card.currentPrice === "number"
             ? `$${card.currentPrice.toFixed(2)}`
@@ -316,38 +307,37 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                                     unpricedGapPanelClass(card.unpricedGapTier),
                                 )}
                             >
-                                <div className="flex items-stretch justify-between gap-4">
-                                    <div className="flex min-w-0 flex-col justify-between gap-2">
-                                        <p
-                                            id="gap-score-heading"
-                                            className={cx(
-                                                "text-xs font-semibold tracking-[0.16em] uppercase",
-                                                unpricedGapLabelClass(card.unpricedGapTier),
-                                            )}
-                                        >
-                                            Unpriced score
-                                        </p>
-                                        <span
-                                            className={cx(
-                                                "inline-flex w-fit items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1",
-                                                unpricedGapBadgeClass(card.unpricedGapTier),
-                                            )}
-                                        >
-                                            {card.unpricedGapLabel}
-                                        </span>
-                                    </div>
-                                    <p className="flex items-center justify-end self-stretch text-right text-5xl leading-none font-semibold tracking-tight text-slate-950 sm:text-6xl">
-                                        {card.unpricedGap}
-                                        <span className="text-2xl font-semibold text-slate-500 sm:text-3xl">
-                                            /100
-                                        </span>
-                                    </p>
-                                </div>
-                                <p className="mt-3 text-sm font-medium text-slate-600">
-                                    {unpricedScoreBreakdown(card.buyingBuzz, card.priceChange30d)}
+                                <p
+                                    id="gap-score-heading"
+                                    className="text-xs font-semibold tracking-[0.16em] text-slate-600 uppercase"
+                                >
+                                    Is Wall Street late to this?
                                 </p>
+                                <div className="mt-4 grid grid-cols-2 gap-4 sm:gap-8">
+                                    <div className="min-w-0">
+                                        <p className="text-[11px] font-semibold tracking-[0.12em] text-slate-500 uppercase">
+                                            Consumer buzz
+                                        </p>
+                                        <p className="mt-1.5 text-2xl leading-tight font-semibold tracking-tight text-slate-950 sm:text-3xl">
+                                            {buzzMetric}
+                                        </p>
+                                    </div>
+                                    <div className="min-w-0 text-right">
+                                        <p className="text-[11px] font-semibold tracking-[0.12em] text-slate-500 uppercase">
+                                            Stock · 30 days
+                                        </p>
+                                        <p
+                                            className={cx(
+                                                "mt-1.5 text-2xl leading-tight font-semibold tracking-tight sm:text-3xl",
+                                                moveTone,
+                                            )}
+                                        >
+                                            {moveLabel}
+                                        </p>
+                                    </div>
+                                </div>
                                 {gapStanding && (
-                                    <p className="mt-4 max-w-2xl text-base leading-relaxed font-medium text-slate-800">
+                                    <p className="mt-5 max-w-2xl text-base leading-relaxed font-medium text-slate-800">
                                         {gapStanding.explanation}
                                     </p>
                                 )}
@@ -372,16 +362,10 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                             >
                                 <div className="sm:pr-5">
                                     <p className="text-xs font-semibold tracking-[0.12em] text-slate-500 uppercase">
-                                        Buying buzz
+                                        Consumer buzz
                                     </p>
                                     <p className="mt-1.5 text-xl font-bold tracking-tight text-slate-900">
-                                        {card.buyingBuzz}
-                                        <span className="text-sm font-semibold text-slate-500">
-                                            /100
-                                        </span>
-                                        <span className="ml-1.5 text-sm font-semibold text-slate-700">
-                                            · {buyingBuzzTierLabel(buzzTier)}
-                                        </span>
+                                        {buzzMetric}
                                     </p>
                                 </div>
 

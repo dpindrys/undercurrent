@@ -192,15 +192,52 @@ export function unpricedGapLabel(tier: UnpricedGapTier): string {
     }
 }
 
-/** One-line calculation inputs shown under the Unpriced Score readout. */
+/** Sum of consumer-platform mention hits over the pipeline's 14-day window. */
+export function totalConsumerMentions(
+    sources: SocialSources | null | undefined,
+): number {
+    const s = sources ?? emptySocialSources();
+    return Math.max(
+        0,
+        Math.round(
+            (s.reddit ?? 0) +
+                (s.tiktok ?? 0) +
+                (s.instagram ?? 0) +
+                (s.facebook ?? 0),
+        ),
+    );
+}
+
+/** Concrete consumer-activity label — never an arbitrary /100 score. */
+export function formatConsumerBuzzMetric(
+    sources: SocialSources | null | undefined,
+): string {
+    const n = totalConsumerMentions(sources);
+    if (n <= 0) return "Quiet (14d)";
+    return `${n.toLocaleString("en-US")} posts (14d)`;
+}
+
+export function formatStockMovePct(priceChange30dPct: number): string {
+    const sign = priceChange30dPct > 0 ? "+" : "";
+    return `${sign}${priceChange30dPct.toFixed(1)}%`;
+}
+
+/**
+ * Semantic stock color for the lag/chase question:
+ * green/neutral when the chart is still lagging, amber/red when already chased.
+ */
+export function stockLagToneClass(priceChange30dPct: number): string {
+    if (priceChange30dPct < 5) return "text-emerald-800";
+    if (priceChange30dPct < 15) return "text-amber-800";
+    return "text-rose-800";
+}
+
+/** @deprecated Prefer formatConsumerBuzzMetric + formatStockMovePct. */
 export function unpricedScoreBreakdown(
     buyingBuzz: number,
     priceChange30dPct: number,
 ): string {
-    const move =
-        priceChange30dPct > 0
-            ? `+${priceChange30dPct.toFixed(1)}%`
-            : `${priceChange30dPct.toFixed(1)}%`;
+    const move = formatStockMovePct(priceChange30dPct);
     return `Buzz ${buyingBuzz}/100 · Stock ${move} (30d)`;
 }
 
@@ -623,9 +660,9 @@ export function buildEditorialSummary(
         return `${brand} couples strong consumer interest with a ${move} move — much of the buzz looks priced in.`;
     }
     if (stock.parityScore >= 70) {
-        return `${brand} already draws elevated market attention versus today's ${buyingBuzz}/100 buying buzz.`;
+        return `${brand} already draws elevated market attention versus today's consumer chatter.`;
     }
-    return `${brand} sits at ${buyingBuzz}/100 buying buzz with a ${move} move over 30 days.`;
+    return `${brand} shows measured consumer chatter with a ${move} move over 30 days.`;
 }
 
 function isComplaintReceipt(receipt: SocialReceipt): boolean {
