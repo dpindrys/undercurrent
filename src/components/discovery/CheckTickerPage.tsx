@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import { useSocialSignals } from "@/hooks/useSocialSignals";
 import { ConsumerBuzzFeed } from "@/src/components/discovery/ConsumerBuzzFeed";
 import { DiscoveryTopBar } from "@/src/components/discovery/DiscoveryTopBar";
@@ -26,10 +27,18 @@ function receiptCount(stock: Stock | null | undefined): number {
     return stock?.socialReceipts?.length ?? 0;
 }
 
-function CheckTickerSkeleton({ ticker }: { ticker: string }) {
+function CheckTickerSkeleton({
+    ticker,
+    message,
+}: {
+    ticker: string;
+    message?: string;
+}) {
     return (
         <div className="mx-auto mt-8 max-w-md animate-pulse space-y-4" aria-busy="true">
-            <p className="text-center text-sm text-slate-500">Loading live signal for {ticker}…</p>
+            <p className="text-center text-sm text-slate-500">
+                {message ?? `Loading live signal for ${ticker}…`}
+            </p>
             <div className="h-64 rounded-2xl bg-white ring-1 ring-slate-200">
                 <div className="space-y-3 p-5">
                     <div className="h-4 w-24 rounded bg-slate-100" />
@@ -47,8 +56,12 @@ function CheckTickerSkeleton({ ticker }: { ticker: string }) {
 
 export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) {
     const upper = ticker.toUpperCase();
+    const router = useRouter();
     const [email, setEmail] = useState("");
     const [submitted, setSubmitted] = useState(false);
+    const [lookupBusy, setLookupBusy] = useState(false);
+    const [lookupError, setLookupError] = useState<string | null>(null);
+    const lookupAttempted = useRef<string | null>(null);
     const { stocks, isLoading, liveTickerCount } = useSocialSignals("all");
 
     const liveStock = useMemo(() => {
@@ -73,15 +86,60 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
     const stock = useMemo(() => {
         if (liveStock) return liveStock;
         // Only fall back to static mock profiles when Supabase has no row for this ticker.
-        if (isLoading) return initialStock;
+        if (isLoading || lookupBusy) return initialStock;
         return stocksByTicker[upper] ?? initialStock ?? null;
-    }, [liveStock, isLoading, initialStock, upper]);
+    }, [liveStock, isLoading, lookupBusy, initialStock, upper]);
 
     const card = useMemo(() => (stock ? mapStockToSignalCard(stock) : null), [stock]);
     const buzzTier = card ? buyingBuzzTier(card.buyingBuzz) : null;
-    const showSkeleton = isLoading && !card;
+    const showSkeleton = (isLoading || lookupBusy) && !card;
     const totalBrands = liveTickerCount > 0 ? liveTickerCount : stocks.filter((s) => s.isLive).length;
     const buzzTooltip = buyingBuzzTooltip(totalBrands || 65);
+
+    // Uncached direct URLs (/check/W) — resolve via on-demand lookup then refresh.
+    useEffect(() => {
+        if (isLoading || card || lookupBusy) return;
+        if (lookupAttempted.current === upper) return;
+        lookupAttempted.current = upper;
+        let cancelled = false;
+
+        async function resolveUncached() {
+            setLookupBusy(true);
+            setLookupError(null);
+            try {
+                const res = await fetch(`/api/lookup?q=${encodeURIComponent(upper)}`, {
+                    method: "GET",
+                    cache: "no-store",
+                });
+                const data = (await res.json()) as {
+                    ok?: boolean;
+                    ticker?: string;
+                    error?: string;
+                };
+                if (cancelled) return;
+                if (!res.ok || !data.ok || !data.ticker) {
+                    throw new Error(data.error || `Could not resolve ${upper}`);
+                }
+                const resolved = data.ticker.toUpperCase();
+                if (resolved !== upper) {
+                    router.replace(`/check/${resolved}`);
+                    return;
+                }
+                router.refresh();
+            } catch (error) {
+                if (!cancelled) {
+                    setLookupError(error instanceof Error ? error.message : "Lookup failed");
+                }
+            } finally {
+                if (!cancelled) setLookupBusy(false);
+            }
+        }
+
+        void resolveUncached();
+        return () => {
+            cancelled = true;
+        };
+    }, [isLoading, card, lookupBusy, upper, router]);
 
     function handleAlert(event: FormEvent) {
         event.preventDefault();
@@ -99,12 +157,22 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                 </Link>
 
                 {showSkeleton ? (
-                    <CheckTickerSkeleton ticker={upper} />
+                    <CheckTickerSkeleton
+                        ticker={upper}
+                        message={
+                            lookupBusy
+                                ? `Checking live buzz & stock move for ${upper}…`
+                                : undefined
+                        }
+                    />
                 ) : !card ? (
                     <div className="mt-10 rounded-2xl bg-white p-8 text-center ring-1 ring-slate-200">
-                        <h1 className="text-xl font-semibold text-slate-900">No signal for {upper}</h1>
+                        <h1 className="text-xl font-semibold text-slate-900">
+                            {lookupError ? `Couldn’t resolve ${upper}` : `No signal for ${upper}`}
+                        </h1>
                         <p className="mt-2 text-sm text-slate-600">
-                            That ticker isn’t in the live Undercurrent universe yet.
+                            {lookupError ??
+                                "That ticker isn’t in the live Undercurrent universe yet."}
                         </p>
                         <Link
                             href="/"
