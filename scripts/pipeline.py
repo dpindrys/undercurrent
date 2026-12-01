@@ -9,10 +9,10 @@ import os
 import re
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, TypeVar
 from urllib.parse import urlparse
 
 import httpx
@@ -26,7 +26,11 @@ QUICK_TEST_TICKERS = ["DECK", "ELF", "ONON", "CAVA", "RBLX"]
 REDDIT_SLEEP_SEC = 0.4
 DDGS_SLEEP_SEC = 0.4
 PIPELINE_MAX_WORKERS = 5
+# Hard ceiling for every outbound HTTP / pytrends / ddgs / yfinance call.
+EXTERNAL_HTTP_TIMEOUT_SEC = 5.0
+MASSIVE_TIMEOUT_SEC = EXTERNAL_HTTP_TIMEOUT_SEC
 USER_AGENT = "undercurrent-pipeline/1.0 (social-arbitrage research; local)"
+T = TypeVar("T")
 SOCIAL_PLATFORMS = (
     ("tiktok.com", "TikTok"),
     ("instagram.com", "Instagram"),
@@ -101,7 +105,6 @@ HEURISTIC_COMPLAINT_PATTERNS = [
     r"\bbroken\b",
 ]
 MASSIVE_BASE = "https://api.massive.com"
-MASSIVE_TIMEOUT_SEC = 25.0
 SERPAPI_BASE = "https://serpapi.com/search.json"
 # Investor / meta-chatter subs — scored separately from niche consumer demand.
 FINANCE_SUBREDDITS = ["wallstreetbets", "stocks", "ValueInvesting", "investing"]
@@ -117,6 +120,33 @@ _HAS_SOCIAL_SOURCES_COLUMN: bool | None = None
 
 def clamp(value: float, low: float = 0.0, high: float = 100.0) -> int:
     return int(round(max(low, min(high, value))))
+
+
+def run_with_timeout(
+    fn: Callable[..., T],
+    *args: Any,
+    timeout: float = EXTERNAL_HTTP_TIMEOUT_SEC,
+    default: T | None = None,
+    label: str = "external call",
+    **kwargs: Any,
+) -> T | None:
+    """Run a blocking network call with a hard timeout so the pipeline never hangs."""
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        fut = pool.submit(fn, *args, **kwargs)
+        try:
+            return fut.result(timeout=timeout)
+        except FuturesTimeoutError:
+            print(f"  {label} timed out after {timeout:.0f}s")
+            return default
+        except Exception as exc:  # noqa: BLE001
+            print(f"  {label} error ({exc})")
+            return default
+
+
+def http_client(**kwargs: Any) -> httpx.Client:
+    """Shared httpx client with a strict 5s timeout."""
+    kwargs.setdefault("timeout", EXTERNAL_HTTP_TIMEOUT_SEC)
+    return httpx.Client(**kwargs)
 
 
 def normalize_series(values: list[float]) -> list[int]:
@@ -231,7 +261,7 @@ def fetch_tickers(client: Client, only: list[str] | None) -> list[dict[str, Any]
 def _massive_get_json(url: str, params: dict[str, Any], *, label: str) -> dict[str, Any] | None:
     """GET Massive JSON with timeout / 5xx handling. Returns None to trigger fallbacks."""
     try:
-        with httpx.Client(timeout=MASSIVE_TIMEOUT_SEC) as http:
+        with http_client() as http:
             resp = http.get(url, params=params)
             if resp.status_code in {408, 429, 500, 502, 503, 504}:
                 print(f"  Massive {label} unavailable ({resp.status_code}); will fall back")
@@ -288,8 +318,11 @@ def _bars_from_price_frame(frame: Any) -> list[dict[str, Any]]:
 def fetch_bars_yfinance(ticker: str, days: int = 45) -> list[dict[str, Any]]:
     import yfinance as yf
 
-    frame = yf.Ticker(ticker).history(period=f"{days}d", auto_adjust=True)
-    return _bars_from_price_frame(frame)
+    def _load() -> list[dict[str, Any]]:
+        frame = yf.Ticker(ticker).history(period=f"{days}d", auto_adjust=True)
+        return _bars_from_price_frame(frame)
+
+    return run_with_timeout(_load, label=f"yfinance history/{ticker}", default=[]) or []
 
 
 def batch_fetch_bars_yfinance(tickers: list[str], period: str = "1mo") -> dict[str, list[dict[str, Any]]]:
@@ -306,8 +339,9 @@ def batch_fetch_bars_yfinance(tickers: list[str], period: str = "1mo") -> dict[s
         return {}
 
     started = _time.perf_counter()
-    try:
-        raw = yf.download(
+
+    def _download() -> Any:
+        return yf.download(
             tickers=" ".join(symbols),
             period=period,
             group_by="ticker",
@@ -315,8 +349,17 @@ def batch_fetch_bars_yfinance(tickers: list[str], period: str = "1mo") -> dict[s
             threads=True,
             progress=False,
         )
-    except Exception as exc:  # noqa: BLE001
-        print(f"  batch yfinance.download failed ({exc}); falling back per-ticker")
+
+    # Batch pull can cover 65 tickers — allow a short multiple of the per-call timeout.
+    batch_timeout = min(30.0, max(EXTERNAL_HTTP_TIMEOUT_SEC, EXTERNAL_HTTP_TIMEOUT_SEC * 3))
+    raw = run_with_timeout(
+        _download,
+        timeout=batch_timeout,
+        default=None,
+        label="yfinance.download batch",
+    )
+    if raw is None:
+        print("  batch yfinance.download failed/timed out; falling back per-ticker")
         out: dict[str, list[dict[str, Any]]] = {}
         for symbol in symbols:
             out[symbol] = fetch_bars_yfinance(symbol)
@@ -399,10 +442,12 @@ def fetch_news_yfinance(ticker: str, days: int = 14) -> tuple[int, str]:
     except ImportError:
         return 0, "yfinance unavailable for news fallback"
 
-    try:
-        items = yf.Ticker(ticker).news or []
-    except Exception as exc:  # noqa: BLE001
-        return 0, f"yfinance news error: {exc}"
+    def _news() -> list[Any]:
+        return list(yf.Ticker(ticker).news or [])
+
+    items = run_with_timeout(_news, label=f"yfinance news/{ticker}", default=None)
+    if items is None:
+        return 0, f"yfinance news timed out/error for {ticker}"
 
     cutoff = datetime.now(tz=timezone.utc).timestamp() - days * 86400
     kept: list[str] = []
@@ -624,16 +669,22 @@ def _posts_from_reddit_listing(
 
 def _reddit_get_json(url: str, params: dict[str, str]) -> dict[str, Any] | None:
     headers = {"User-Agent": USER_AGENT}
-    with httpx.Client(timeout=30.0, headers=headers, follow_redirects=True) as http:
-        resp = http.get(url, params=params)
-        time.sleep(REDDIT_SLEEP_SEC)
-        if resp.status_code == 429:
-            time.sleep(5)
+
+    def _fetch() -> dict[str, Any] | None:
+        with http_client(headers=headers, follow_redirects=True) as http:
             resp = http.get(url, params=params)
             time.sleep(REDDIT_SLEEP_SEC)
-        if resp.status_code >= 400 or "application/json" not in (resp.headers.get("content-type") or ""):
-            return None
-        return resp.json()
+            if resp.status_code == 429:
+                time.sleep(REDDIT_SLEEP_SEC)
+                resp = http.get(url, params=params)
+                time.sleep(REDDIT_SLEEP_SEC)
+            if resp.status_code >= 400 or "application/json" not in (
+                resp.headers.get("content-type") or ""
+            ):
+                return None
+            return resp.json()
+
+    return run_with_timeout(_fetch, label="reddit GET", default=None)
 
 
 def reddit_search_official(subreddit: str, keyword: str) -> list[dict[str, Any]]:
@@ -680,14 +731,16 @@ def reddit_search_arctic(subreddit: str, keyword: str, days: int = 30) -> list[d
         "limit": REDDIT_SEARCH_LIMIT,
         "sort": "desc",
     }
-    try:
-        with httpx.Client(timeout=45.0, headers={"User-Agent": USER_AGENT}) as http:
+    def _fetch() -> Any:
+        with http_client(headers={"User-Agent": USER_AGENT}) as http:
             resp = http.get(url, params=params)
             time.sleep(0.4)
             if resp.status_code >= 400:
-                return []
-            payload = resp.json()
-    except Exception:  # noqa: BLE001
+                return None
+            return resp.json()
+
+    payload = run_with_timeout(_fetch, label="arctic-shift reddit", default=None)
+    if not isinstance(payload, dict):
         return []
 
     rows = payload.get("data") or []
@@ -852,16 +905,17 @@ def fetch_serpapi_site_hits(
         "num": "20",
         "api_key": api_key,
     }
-    try:
-        with httpx.Client(timeout=30.0) as http:
+    def _fetch() -> Any:
+        with http_client() as http:
             resp = http.get(SERPAPI_BASE, params=params)
             time.sleep(0.4)
             if resp.status_code >= 400:
                 print(f"  SerpApi {site} lookup failed ({resp.status_code})")
-                return []
-            payload = resp.json()
-    except Exception as exc:  # noqa: BLE001
-        print(f"  SerpApi {site} error: {exc}")
+                return None
+            return resp.json()
+
+    payload = run_with_timeout(_fetch, label=f"SerpApi {site}", default=None)
+    if not isinstance(payload, dict):
         return []
 
     organic = payload.get("organic_results") or []
@@ -887,16 +941,20 @@ def fetch_serpapi_site_hits(
 
 def _get_ddgs_client() -> Any | None:
     """Prefer the renamed `ddgs` package; fall back to duckduckgo_search."""
+    timeout = int(EXTERNAL_HTTP_TIMEOUT_SEC)
     try:
         from ddgs import DDGS  # type: ignore
 
-        return DDGS()
+        try:
+            return DDGS(timeout=timeout)
+        except TypeError:
+            return DDGS()
     except ImportError:
         pass
     try:
         from duckduckgo_search import DDGS  # type: ignore
 
-        return DDGS()
+        return DDGS(timeout=timeout)
     except ImportError:
         print(
             "  ddgs/duckduckgo-search not installed — social video discovery "
@@ -912,12 +970,13 @@ def fetch_ddgs_site_hits(keyword: str, site: str) -> list[dict[str, Any]]:
         return []
     query = f'site:{site} "{keyword}"'
     hits: list[dict[str, Any]] = []
-    try:
-        rows = list(client.text(query, timelimit="m", max_results=25) or [])
-        time.sleep(DDGS_SLEEP_SEC)
-    except Exception as exc:  # noqa: BLE001
-        print(f"  DDGS {site} error: {exc}")
-        time.sleep(DDGS_SLEEP_SEC)
+
+    def _search() -> list[Any]:
+        return list(client.text(query, timelimit="m", max_results=25) or [])
+
+    rows = run_with_timeout(_search, label=f"DDGS {site}", default=None)
+    time.sleep(DDGS_SLEEP_SEC)
+    if rows is None:
         return []
 
     for idx, row in enumerate(rows, start=1):
@@ -1246,47 +1305,59 @@ def llm_receipt_gatekeeper(
 
     try:
         if openai_key:
-            with httpx.Client(timeout=45.0) as http:
+
+            def _openai() -> list[dict[str, Any]] | None:
+                with http_client() as http:
+                    resp = http.post(
+                        "https://api.openai.com/v1/chat/completions",
+                        headers={
+                            "Authorization": f"Bearer {openai_key}",
+                            "Content-Type": "application/json",
+                        },
+                        json={
+                            "model": "gpt-4o-mini",
+                            "temperature": 0.2,
+                            "response_format": {"type": "json_object"},
+                            "messages": [
+                                {"role": "system", "content": system},
+                                {"role": "user", "content": json.dumps(user)},
+                            ],
+                        },
+                    )
+                    resp.raise_for_status()
+                    content = (
+                        (((resp.json().get("choices") or [{}])[0].get("message") or {}).get("content"))
+                        or ""
+                    )
+                    return _parse_gatekeeper_json(content)
+
+            return run_with_timeout(_openai, label="openai gatekeeper", default=None)
+
+        def _anthropic() -> list[dict[str, Any]] | None:
+            with http_client() as http:
                 resp = http.post(
-                    "https://api.openai.com/v1/chat/completions",
+                    "https://api.anthropic.com/v1/messages",
                     headers={
-                        "Authorization": f"Bearer {openai_key}",
-                        "Content-Type": "application/json",
+                        "x-api-key": anthropic_key or "",
+                        "anthropic-version": "2023-06-01",
+                        "content-type": "application/json",
                     },
                     json={
-                        "model": "gpt-4o-mini",
+                        "model": "claude-3-5-haiku-latest",
+                        "max_tokens": 900,
                         "temperature": 0.2,
-                        "response_format": {"type": "json_object"},
-                        "messages": [
-                            {"role": "system", "content": system},
-                            {"role": "user", "content": json.dumps(user)},
-                        ],
+                        "system": system,
+                        "messages": [{"role": "user", "content": json.dumps(user)}],
                     },
                 )
                 resp.raise_for_status()
-                content = (((resp.json().get("choices") or [{}])[0].get("message") or {}).get("content")) or ""
+                blocks = resp.json().get("content") or []
+                content = "".join(
+                    block.get("text", "") for block in blocks if isinstance(block, dict)
+                )
                 return _parse_gatekeeper_json(content)
 
-        with httpx.Client(timeout=45.0) as http:
-            resp = http.post(
-                "https://api.anthropic.com/v1/messages",
-                headers={
-                    "x-api-key": anthropic_key or "",
-                    "anthropic-version": "2023-06-01",
-                    "content-type": "application/json",
-                },
-                json={
-                    "model": "claude-3-5-haiku-latest",
-                    "max_tokens": 900,
-                    "temperature": 0.2,
-                    "system": system,
-                    "messages": [{"role": "user", "content": json.dumps(user)}],
-                },
-            )
-            resp.raise_for_status()
-            blocks = resp.json().get("content") or []
-            content = "".join(block.get("text", "") for block in blocks if isinstance(block, dict))
-            return _parse_gatekeeper_json(content)
+        return run_with_timeout(_anthropic, label="anthropic gatekeeper", default=None)
     except Exception as exc:  # noqa: BLE001
         print(f"  receipt gatekeeper LLM failed ({exc}); using heuristic fallback")
         return None
@@ -1327,9 +1398,9 @@ def fetch_google_trends(keywords: list[str]) -> list[float]:
     terms = [k for k in keywords[:4] if k]
     if not terms:
         return []
-    try:
-        # Avoid retries= kwargs — breaks on urllib3 v2 (method_whitelist removed).
-        pytrends = TrendReq(hl="en-US", tz=360)
+    def _trends() -> list[float]:
+        # Strict 5s socket timeout; avoid retries= (breaks urllib3 v2).
+        pytrends = TrendReq(hl="en-US", tz=360, timeout=(EXTERNAL_HTTP_TIMEOUT_SEC, EXTERNAL_HTTP_TIMEOUT_SEC))
         pytrends.build_payload(terms, timeframe="today 1-m")
         frame = pytrends.interest_over_time()
         time.sleep(0.4)
@@ -1338,9 +1409,9 @@ def fetch_google_trends(keywords: list[str]) -> list[float]:
         value_cols = [c for c in frame.columns if c != "isPartial"]
         series = frame[value_cols].mean(axis=1).tolist()
         return [float(v) for v in series]
-    except Exception as exc:  # noqa: BLE001
-        print(f"  Google Trends failed ({exc})")
-        return []
+
+    result = run_with_timeout(_trends, label="Google Trends / pytrends", default=None)
+    return result or []
 
 
 def compute_social_metrics(
