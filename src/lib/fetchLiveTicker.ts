@@ -1,13 +1,11 @@
 import { createClient } from "@supabase/supabase-js";
-import { mapLiveSignalToStock, type LiveReceiptRow, type LiveSignalRow } from "@/src/lib/mapLiveSignals";
+import {
+    mapLiveSignalToStock,
+    type LiveReceiptRow,
+    type LiveSignalRow,
+    type LiveTickerRow,
+} from "@/src/lib/mapLiveSignals";
 import type { Stock } from "@/src/types/stock";
-
-const SIGNAL_SELECT_ATTEMPTS = [
-    `current_price, investor_chatter_score, social_sources, signal_date, ticker, price_change_30d, social_velocity, demand_conviction, breadth, volume_surge, parity_score, alpha_gap_score, has_insider_buy, insider_summary, dark_pool_summary, options_summary, sparkline_data, tickers ( ticker, company, category, materiality_score, market_cap_tier, domain, keywords, subreddits, materiality )`,
-    `current_price, investor_chatter_score, signal_date, ticker, price_change_30d, social_velocity, demand_conviction, breadth, volume_surge, parity_score, alpha_gap_score, has_insider_buy, insider_summary, dark_pool_summary, options_summary, sparkline_data, tickers ( ticker, company, category, materiality_score, market_cap_tier, domain, keywords, subreddits, materiality )`,
-    `current_price, signal_date, ticker, price_change_30d, social_velocity, demand_conviction, breadth, volume_surge, parity_score, alpha_gap_score, has_insider_buy, insider_summary, dark_pool_summary, options_summary, sparkline_data, tickers ( ticker, company, category, materiality_score, keywords, subreddits, materiality )`,
-    `signal_date, ticker, price_change_30d, social_velocity, demand_conviction, breadth, volume_surge, parity_score, alpha_gap_score, has_insider_buy, insider_summary, dark_pool_summary, options_summary, sparkline_data, tickers ( ticker, company, category, materiality_score, keywords, subreddits, materiality )`,
-];
 
 function createServerAnonClient() {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -18,97 +16,101 @@ function createServerAnonClient() {
     });
 }
 
+function supabaseErrorMessage(err: unknown, fallback: string): string {
+    if (err && typeof err === "object" && "message" in err) {
+        const message = (err as { message?: unknown }).message;
+        if (typeof message === "string" && message.trim()) return message;
+    }
+    if (err instanceof Error && err.message.trim()) return err.message;
+    return fallback;
+}
+
+function normalizeSparkline(signal: LiveSignalRow): LiveSignalRow {
+    if (typeof signal.sparkline_data !== "string") return signal;
+    try {
+        return {
+            ...signal,
+            sparkline_data: JSON.parse(signal.sparkline_data) as LiveSignalRow["sparkline_data"],
+        };
+    } catch {
+        return { ...signal, sparkline_data: null };
+    }
+}
+
 /**
  * Load the newest live daily_signals + receipts row for one ticker.
- * Used by /check/[ticker] so detail pages never fall back to mock profiles.
+ * Schema-safe: uses select('*') and reads optional price/social fields from sparkline_data.
  */
 export async function fetchLiveTickerStock(ticker: string): Promise<Stock | null> {
     const upper = ticker.trim().toUpperCase();
     if (!upper) return null;
 
     const client = createServerAnonClient();
-    if (!client) return null;
-
-    let signal: LiveSignalRow | null = null;
-    let lastError: { message?: string } | null = null;
-
-    for (const select of SIGNAL_SELECT_ATTEMPTS) {
-        const result = await client
-            .from("daily_signals")
-            .select(select)
-            .eq("ticker", upper)
-            .order("signal_date", { ascending: false })
-            .limit(1)
-            .maybeSingle();
-
-        if (!result.error) {
-            signal = (result.data as unknown as LiveSignalRow | null) ?? null;
-            break;
-        }
-
-        lastError = result.error;
-        const message = result.error.message?.toLowerCase() ?? "";
-        const missingOptional =
-            message.includes("current_price") ||
-            message.includes("investor_chatter_score") ||
-            message.includes("social_sources") ||
-            message.includes("market_cap_tier") ||
-            message.includes("domain");
-        if (!missingOptional) {
-            console.error("fetchLiveTickerStock signal error", upper, result.error);
-            return null;
-        }
-    }
-
-    if (!signal) {
-        if (lastError) console.error("fetchLiveTickerStock exhausted selects", upper, lastError);
+    if (!client) {
+        console.error("fetchLiveTickerStock: Supabase env vars missing");
         return null;
     }
 
-    // Prefer joined tickers metadata; otherwise hydrate from tickers table.
-    if (!signal.tickers) {
-        const tickerResult = await client
-            .from("tickers")
-            .select("ticker, company, category, materiality_score, market_cap_tier, domain, keywords, subreddits, materiality")
-            .eq("ticker", upper)
-            .maybeSingle();
-        if (tickerResult.data) {
-            signal = { ...signal, tickers: tickerResult.data };
-        } else {
-            signal = {
-                ...signal,
-                tickers: {
-                    ticker: upper,
-                    company: upper,
-                    category: "",
-                    materiality_score: 50,
-                },
-            };
-        }
+    const signalResult = await client
+        .from("daily_signals")
+        .select("*")
+        .eq("ticker", upper)
+        .order("signal_date", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+    if (signalResult.error) {
+        console.error(
+            "fetchLiveTickerStock daily_signals error",
+            upper,
+            supabaseErrorMessage(signalResult.error, "daily_signals query failed"),
+            signalResult.error,
+        );
+        return null;
     }
 
-    const { data: receipts, error: receiptsError } = await client
+    if (!signalResult.data) return null;
+
+    let signal = normalizeSparkline(signalResult.data as unknown as LiveSignalRow);
+
+    const tickerResult = await client.from("tickers").select("*").eq("ticker", upper).maybeSingle();
+    if (tickerResult.error) {
+        console.error(
+            "fetchLiveTickerStock tickers error",
+            upper,
+            supabaseErrorMessage(tickerResult.error, "tickers query failed"),
+            tickerResult.error,
+        );
+    }
+    if (tickerResult.data) {
+        signal = { ...signal, tickers: tickerResult.data as LiveTickerRow };
+    } else if (!signal.tickers) {
+        signal = {
+            ...signal,
+            tickers: {
+                ticker: upper,
+                company: upper,
+                category: "",
+                materiality_score: 50,
+            },
+        };
+    }
+
+    const receiptsResult = await client
         .from("receipts")
-        .select("ticker, signal_date, signal_type, source, quote_text, url")
+        .select("*")
         .eq("ticker", upper)
         .eq("signal_date", signal.signal_date)
         .limit(50);
 
-    if (receiptsError) {
-        console.error("fetchLiveTickerStock receipts error", upper, receiptsError);
+    if (receiptsResult.error) {
+        console.error(
+            "fetchLiveTickerStock receipts error",
+            upper,
+            supabaseErrorMessage(receiptsResult.error, "receipts query failed"),
+            receiptsResult.error,
+        );
     }
 
-    // Normalize sparkline_data if PostgREST returned a JSON string.
-    if (typeof signal.sparkline_data === "string") {
-        try {
-            signal = {
-                ...signal,
-                sparkline_data: JSON.parse(signal.sparkline_data) as LiveSignalRow["sparkline_data"],
-            };
-        } catch {
-            signal = { ...signal, sparkline_data: null };
-        }
-    }
-
-    return mapLiveSignalToStock(signal, (receipts ?? []) as LiveReceiptRow[]);
+    return mapLiveSignalToStock(signal, (receiptsResult.data ?? []) as LiveReceiptRow[]);
 }

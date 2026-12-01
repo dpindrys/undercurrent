@@ -7,6 +7,7 @@ import {
     mergeLiveWithMock,
     type LiveReceiptRow,
     type LiveSignalRow,
+    type LiveTickerRow,
 } from "@/src/lib/mapLiveSignals";
 import type { SectorFilterId } from "@/src/types/sector";
 import type { Stock } from "@/src/types/stock";
@@ -34,97 +35,26 @@ function lookbackDateISO(days: number): string {
     return d.toISOString().slice(0, 10);
 }
 
-const SIGNAL_SELECT_BASE = `
-            signal_date,
-            ticker,
-            price_change_30d,
-            social_velocity,
-            demand_conviction,
-            breadth,
-            volume_surge,
-            parity_score,
-            alpha_gap_score,
-            has_insider_buy,
-            insider_summary,
-            dark_pool_summary,
-            options_summary,
-            sparkline_data,
-            tickers (
-              ticker,
-              company,
-              category,
-              materiality_score,
-              market_cap_tier,
-              domain,
-              keywords,
-              subreddits,
-              materiality
-            )
-          `;
-
-const SIGNAL_SELECT_BASE_NO_TIER = `
-            signal_date,
-            ticker,
-            price_change_30d,
-            social_velocity,
-            demand_conviction,
-            breadth,
-            volume_surge,
-            parity_score,
-            alpha_gap_score,
-            has_insider_buy,
-            insider_summary,
-            dark_pool_summary,
-            options_summary,
-            sparkline_data,
-            tickers (
-              ticker,
-              company,
-              category,
-              materiality_score,
-              keywords,
-              subreddits,
-              materiality
-            )
-          `;
-
-async function fetchSignalsSince(
-    client: NonNullable<ReturnType<typeof createBrowserSupabaseClient>>,
-    sinceDate: string,
-) {
-    // Prefer optional columns when present; fall back if schema hasn't been upgraded yet.
-    const selectAttempts = [
-        `current_price, investor_chatter_score, social_sources, ${SIGNAL_SELECT_BASE}`,
-        `current_price, investor_chatter_score, ${SIGNAL_SELECT_BASE}`,
-        `current_price, ${SIGNAL_SELECT_BASE}`,
-        SIGNAL_SELECT_BASE,
-        `current_price, investor_chatter_score, social_sources, ${SIGNAL_SELECT_BASE_NO_TIER}`,
-        `current_price, ${SIGNAL_SELECT_BASE_NO_TIER}`,
-        SIGNAL_SELECT_BASE_NO_TIER,
-    ];
-
-    let lastError: { message?: string } | null = null;
-    for (const select of selectAttempts) {
-        const result = await client
-            .from("daily_signals")
-            .select(select)
-            .gte("signal_date", sinceDate)
-            .order("signal_date", { ascending: false });
-        if (!result.error) {
-            return (result.data ?? []) as unknown as LiveSignalRow[];
-        }
-        lastError = result.error;
-        const message = result.error.message?.toLowerCase() ?? "";
-        const missingOptional =
-            message.includes("current_price") ||
-            message.includes("investor_chatter_score") ||
-            message.includes("social_sources") ||
-            message.includes("market_cap_tier") ||
-            message.includes("domain");
-        if (!missingOptional) throw result.error;
+/** Postgrest errors are plain objects — surface `.message` explicitly. */
+function supabaseErrorMessage(err: unknown, fallback = "Failed to load live signals"): string {
+    if (err && typeof err === "object" && "message" in err) {
+        const message = (err as { message?: unknown }).message;
+        if (typeof message === "string" && message.trim()) return message;
     }
+    if (err instanceof Error && err.message.trim()) return err.message;
+    return fallback;
+}
 
-    throw lastError ?? new Error("Failed to load daily_signals");
+function normalizeSparkline(signal: LiveSignalRow): LiveSignalRow {
+    if (typeof signal.sparkline_data !== "string") return signal;
+    try {
+        return {
+            ...signal,
+            sparkline_data: JSON.parse(signal.sparkline_data) as LiveSignalRow["sparkline_data"],
+        };
+    } catch {
+        return { ...signal, sparkline_data: null };
+    }
 }
 
 /** Keep the newest row per ticker (assumes rows are ordered signal_date DESC). */
@@ -133,22 +63,63 @@ function latestSignalPerTicker(rows: LiveSignalRow[]): LiveSignalRow[] {
     for (const row of rows) {
         const ticker = String(row.ticker || "").toUpperCase();
         if (!ticker || latest.has(ticker)) continue;
-        latest.set(ticker, row);
+        latest.set(ticker, normalizeSparkline(row));
     }
     return Array.from(latest.values());
+}
+
+async function fetchSignalsSince(
+    client: NonNullable<ReturnType<typeof createBrowserSupabaseClient>>,
+    sinceDate: string,
+): Promise<LiveSignalRow[]> {
+    // Schema-safe: never list optional columns that may not exist yet.
+    // Optional fields (current_price, social_sources, investor_chatter_score) live in sparkline_data.
+    const { data, error } = await client
+        .from("daily_signals")
+        .select("*")
+        .gte("signal_date", sinceDate)
+        .order("signal_date", { ascending: false });
+
+    if (error) {
+        console.error("daily_signals select(*) failed", error);
+        throw new Error(supabaseErrorMessage(error, "Failed to load daily_signals"));
+    }
+
+    return (data ?? []) as unknown as LiveSignalRow[];
+}
+
+async function fetchTickersBySymbol(
+    client: NonNullable<ReturnType<typeof createBrowserSupabaseClient>>,
+): Promise<Map<string, LiveTickerRow>> {
+    const { data, error } = await client.from("tickers").select("*");
+    if (error) {
+        console.error("tickers select(*) failed", error);
+        throw new Error(supabaseErrorMessage(error, "Failed to load tickers"));
+    }
+
+    const map = new Map<string, LiveTickerRow>();
+    for (const row of data ?? []) {
+        const ticker = String((row as LiveTickerRow).ticker || "").toUpperCase();
+        if (!ticker) continue;
+        map.set(ticker, row as LiveTickerRow);
+    }
+    return map;
 }
 
 async function fetchReceiptsForDates(
     client: NonNullable<ReturnType<typeof createBrowserSupabaseClient>>,
     signalDates: string[],
-) {
-    if (signalDates.length === 0) return [] as LiveReceiptRow[];
+): Promise<LiveReceiptRow[]> {
+    if (signalDates.length === 0) return [];
     const { data, error } = await client
         .from("receipts")
-        .select("ticker, signal_date, signal_type, source, quote_text, url")
+        .select("*")
         .in("signal_date", signalDates);
 
-    if (error) throw error;
+    if (error) {
+        console.error("receipts select(*) failed", error);
+        throw new Error(supabaseErrorMessage(error, "Failed to load receipts"));
+    }
     return (data ?? []) as LiveReceiptRow[];
 }
 
@@ -170,6 +141,7 @@ export function useSocialSignals(sectorId: SectorFilterId = "all"): UseSocialSig
                 if (!cancelled) {
                     setLiveStocks([]);
                     setSignalDate(null);
+                    setError("Supabase is not configured (missing NEXT_PUBLIC_SUPABASE_URL / ANON_KEY)");
                     setIsLoading(false);
                 }
                 return;
@@ -177,8 +149,14 @@ export function useSocialSignals(sectorId: SectorFilterId = "all"): UseSocialSig
 
             try {
                 const since = lookbackDateISO(SIGNAL_LOOKBACK_DAYS);
-                const recentSignals = await fetchSignalsSince(client, since);
-                const signals = latestSignalPerTicker(recentSignals);
+                const [recentSignals, tickersMap] = await Promise.all([
+                    fetchSignalsSince(client, since),
+                    fetchTickersBySymbol(client),
+                ]);
+                const signals = latestSignalPerTicker(recentSignals).map((signal) => {
+                    const meta = tickersMap.get(String(signal.ticker || "").toUpperCase());
+                    return meta ? { ...signal, tickers: meta } : signal;
+                });
 
                 if (signals.length === 0) {
                     if (!cancelled) {
@@ -216,8 +194,10 @@ export function useSocialSignals(sectorId: SectorFilterId = "all"): UseSocialSig
                     setSignalDate(newestDate || null);
                 }
             } catch (err) {
+                const message = supabaseErrorMessage(err);
+                console.error("useSocialSignals load failed", message, err);
                 if (!cancelled) {
-                    setError(err instanceof Error ? err.message : "Failed to load live signals");
+                    setError(message);
                     setLiveStocks([]);
                     setSignalDate(null);
                 }
