@@ -112,8 +112,55 @@ export function DiscoveryToolbar({
 
     return (
         <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between lg:gap-8">
                 <div className="min-w-0 max-w-md flex-1">
+                    <div className="flex flex-wrap items-end gap-3">
+                        <label className="flex flex-col gap-2 text-sm font-semibold text-slate-800">
+                            Sort by
+                            <span className="relative inline-flex min-w-[12rem]">
+                                <select
+                                    value={sort}
+                                    onChange={(e) => onSortChange(e.target.value as SortMode)}
+                                    className={SELECT_CLASS}
+                                >
+                                    {SORT_OPTIONS.map((option) => (
+                                        <option key={option.id} value={option.id}>
+                                            {option.label}
+                                        </option>
+                                    ))}
+                                </select>
+                                <ChevronDown
+                                    className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-slate-500"
+                                    aria-hidden="true"
+                                />
+                            </span>
+                        </label>
+
+                        <button
+                            type="button"
+                            onClick={() => setOpen((value) => !value)}
+                            aria-expanded={open}
+                            className={cx(
+                                "inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-900 ring-1 ring-slate-300",
+                                open ? "bg-white ring-slate-900" : "bg-transparent",
+                            )}
+                        >
+                            <FilterFunnel01 className="size-4 text-slate-600" aria-hidden="true" />
+                            Filters
+                            {activeFilterCount > 0 && (
+                                <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-slate-900 px-1.5 py-0.5 text-[11px] font-bold text-white">
+                                    {activeFilterCount}
+                                </span>
+                            )}
+                        </button>
+                    </div>
+
+                    <p className="mt-3 text-sm leading-relaxed text-slate-500">
+                        {SORT_EXPLAINERS[sort]}
+                    </p>
+                </div>
+
+                <div className="min-w-0 w-full max-w-md shrink-0">
                     <p className="text-sm font-semibold text-slate-800">Priced-in spectrum</p>
                     <div
                         className="mt-2 h-2.5 w-full rounded-full bg-gradient-to-r from-emerald-500 via-amber-400 to-rose-500"
@@ -135,52 +182,7 @@ export function DiscoveryToolbar({
                         </span>
                     </div>
                 </div>
-
-                <div className="flex flex-wrap items-end justify-end gap-3 lg:ml-auto">
-                    <label className="flex flex-col gap-2 text-sm font-semibold text-slate-800">
-                        Sort by
-                        <span className="relative inline-flex min-w-[12rem]">
-                            <select
-                                value={sort}
-                                onChange={(e) => onSortChange(e.target.value as SortMode)}
-                                className={SELECT_CLASS}
-                            >
-                                {SORT_OPTIONS.map((option) => (
-                                    <option key={option.id} value={option.id}>
-                                        {option.label}
-                                    </option>
-                                ))}
-                            </select>
-                            <ChevronDown
-                                className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-slate-500"
-                                aria-hidden="true"
-                            />
-                        </span>
-                    </label>
-
-                    <button
-                        type="button"
-                        onClick={() => setOpen((value) => !value)}
-                        aria-expanded={open}
-                        className={cx(
-                            "inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-900 ring-1 ring-slate-300",
-                            open ? "bg-white ring-slate-900" : "bg-transparent",
-                        )}
-                    >
-                        <FilterFunnel01 className="size-4 text-slate-600" aria-hidden="true" />
-                        Filters
-                        {activeFilterCount > 0 && (
-                            <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-slate-900 px-1.5 py-0.5 text-[11px] font-bold text-white">
-                                {activeFilterCount}
-                            </span>
-                        )}
-                    </button>
-                </div>
             </div>
-
-            <p className="max-w-3xl text-sm leading-relaxed text-slate-500">
-                {SORT_EXPLAINERS[sort]}
-            </p>
 
             <div
                 className={cx(
