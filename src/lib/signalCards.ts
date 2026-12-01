@@ -213,6 +213,31 @@ export function unpricedGapAccentClass(tier: UnpricedGapTier): string {
     }
 }
 
+/** Shared surface for homepage + detail gap hero panels. */
+export function unpricedGapPanelClass(tier: UnpricedGapTier): string {
+    switch (tier) {
+        case "huge":
+        case "wide":
+            return "border-emerald-500 bg-emerald-50/60";
+        case "narrowing":
+            return "border-amber-500 bg-amber-50/50";
+        case "priced-in":
+            return "border-rose-500 bg-rose-50/50";
+    }
+}
+
+export function unpricedGapLabelClass(tier: UnpricedGapTier): string {
+    switch (tier) {
+        case "huge":
+        case "wide":
+            return "text-emerald-800";
+        case "narrowing":
+            return "text-amber-900";
+        case "priced-in":
+            return "text-rose-800";
+    }
+}
+
 /** 1-based rank by unpricedGap desc (ties broken by ticker). */
 export function rankByUnpricedGap(
     cards: Array<Pick<SignalCardModel, "ticker" | "unpricedGap">>,

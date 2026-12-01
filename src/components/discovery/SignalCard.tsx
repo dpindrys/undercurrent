@@ -7,6 +7,8 @@ import { CompanyLogo } from "@/src/components/discovery/CompanyLogo";
 import {
     unpricedGapAccentClass,
     unpricedGapBadgeClass,
+    unpricedGapLabelClass,
+    unpricedGapPanelClass,
     type SignalCardModel,
 } from "@/src/lib/signalCards";
 import { cx } from "@/utils/cx";
@@ -83,24 +85,34 @@ export function SignalCard({
                 {card.editorialSummary}
             </p>
 
-            <div className="mt-4 shrink-0 rounded-xl border border-slate-200 bg-white px-4 py-3.5">
-                <p className="text-xs font-semibold tracking-[0.14em] text-slate-500 uppercase">
-                    Unpriced Gap
-                </p>
-                <div className="mt-2 flex flex-wrap items-center gap-2.5">
-                    <p className="text-3xl font-bold tracking-tight text-slate-950">
-                        {card.unpricedGap}
-                        <span className="text-base font-semibold text-slate-500">/100</span>
+            <div
+                className={cx(
+                    "mt-4 flex shrink-0 items-stretch justify-between gap-3 border-l-4 px-4 py-3.5",
+                    unpricedGapPanelClass(card.unpricedGapTier),
+                )}
+            >
+                <div className="flex min-w-0 flex-col justify-between gap-2">
+                    <p
+                        className={cx(
+                            "text-xs font-semibold tracking-[0.16em] uppercase",
+                            unpricedGapLabelClass(card.unpricedGapTier),
+                        )}
+                    >
+                        Gap score
                     </p>
                     <span
                         className={cx(
-                            "inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1",
+                            "inline-flex w-fit items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1",
                             unpricedGapBadgeClass(card.unpricedGapTier),
                         )}
                     >
                         {card.unpricedGapLabel}
                     </span>
                 </div>
+                <p className="flex items-center justify-end self-stretch text-right text-4xl leading-none font-semibold tracking-tight text-slate-950">
+                    {card.unpricedGap}
+                    <span className="text-lg font-semibold text-slate-500">/100</span>
+                </p>
             </div>
 
             <div className="mt-4 min-h-0 flex-1 overflow-hidden">

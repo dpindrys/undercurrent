@@ -18,6 +18,8 @@ import {
     plainInvestorChatterLabel,
     rankByUnpricedGap,
     unpricedGapBadgeClass,
+    unpricedGapLabelClass,
+    unpricedGapPanelClass,
 } from "@/src/lib/signalCards";
 import type { Stock } from "@/src/types/stock";
 import { cx } from "@/utils/cx";
@@ -248,7 +250,7 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                     />
                 ) : !card || !buzzTier || !whySentence ? (
                     <div className="mt-10 border-t border-slate-200 pt-10 text-center">
-                        <h1 className="font-serif text-2xl font-semibold text-slate-950">
+                        <h1 className="text-2xl font-semibold text-slate-950">
                             {lookupError ? `Couldn’t resolve ${upper}` : `No signal for ${upper}`}
                         </h1>
                         <p className="mt-2 text-sm text-slate-600">
@@ -273,7 +275,7 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                                     size={48}
                                 />
                                 <div className="min-w-0">
-                                    <h1 className="font-serif text-2xl leading-tight font-semibold tracking-tight text-slate-950 sm:text-3xl">
+                                    <h1 className="text-2xl leading-tight font-semibold tracking-tight text-slate-950 sm:text-3xl">
                                         {card.company}
                                     </h1>
                                     <p className="mt-1 text-sm text-slate-600">
@@ -310,43 +312,36 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                             <div
                                 className={cx(
                                     "relative mt-4 border-l-4 py-5 pr-5 pl-5 sm:pr-6 sm:pl-6",
-                                    card.unpricedGapTier === "huge" || card.unpricedGapTier === "wide"
-                                        ? "border-emerald-500 bg-emerald-50/60"
-                                        : card.unpricedGapTier === "narrowing"
-                                          ? "border-amber-500 bg-amber-50/50"
-                                          : "border-rose-500 bg-rose-50/50",
+                                    unpricedGapPanelClass(card.unpricedGapTier),
                                 )}
                             >
-                                <div className="flex items-start justify-between gap-3">
-                                    <p
-                                        id="gap-score-heading"
-                                        className={cx(
-                                            "text-xs font-semibold tracking-[0.16em] uppercase",
-                                            card.unpricedGapTier === "huge" ||
-                                                card.unpricedGapTier === "wide"
-                                                ? "text-emerald-800"
-                                                : card.unpricedGapTier === "narrowing"
-                                                  ? "text-amber-900"
-                                                  : "text-rose-800",
-                                        )}
-                                    >
-                                        Gap score
+                                <div className="flex items-stretch justify-between gap-4">
+                                    <div className="flex min-w-0 flex-col justify-between gap-2">
+                                        <p
+                                            id="gap-score-heading"
+                                            className={cx(
+                                                "text-xs font-semibold tracking-[0.16em] uppercase",
+                                                unpricedGapLabelClass(card.unpricedGapTier),
+                                            )}
+                                        >
+                                            Gap score
+                                        </p>
+                                        <span
+                                            className={cx(
+                                                "inline-flex w-fit items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1",
+                                                unpricedGapBadgeClass(card.unpricedGapTier),
+                                            )}
+                                        >
+                                            {card.unpricedGapLabel}
+                                        </span>
+                                    </div>
+                                    <p className="flex items-center justify-end self-stretch text-right text-5xl leading-none font-semibold tracking-tight text-slate-950 sm:text-6xl">
+                                        {card.unpricedGap}
+                                        <span className="text-2xl font-semibold text-slate-500 sm:text-3xl">
+                                            /100
+                                        </span>
                                     </p>
-                                    <span
-                                        className={cx(
-                                            "inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1",
-                                            unpricedGapBadgeClass(card.unpricedGapTier),
-                                        )}
-                                    >
-                                        {card.unpricedGapLabel}
-                                    </span>
                                 </div>
-                                <p className="mt-3 font-serif text-5xl leading-none font-semibold tracking-tight text-slate-950 sm:text-6xl">
-                                    {card.unpricedGap}
-                                    <span className="text-2xl font-semibold text-slate-500 sm:text-3xl">
-                                        /100
-                                    </span>
-                                </p>
                                 {gapStanding && (
                                     <p className="mt-4 max-w-2xl text-base leading-relaxed font-medium text-slate-800">
                                         {gapStanding.explanation}
