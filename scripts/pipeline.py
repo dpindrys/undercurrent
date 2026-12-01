@@ -138,7 +138,15 @@ BOILERPLATE_PATTERNS = [
     r"investor relations",
     r"stock price",
     r"yahoo finance",
+    r"case study",
+    r"organic strategy",
+    r"community participation",
 ]
+# Meta / non-consumer sources that must never land in Real Consumer Proof.
+BLOCKED_RECEIPT_SOURCES = {
+    "r/reddit",
+    "reddit",
+}
 PLATFORM_HOST_SUFFIX = {
     "TikTok": "tiktok.com",
     "Instagram": "instagram.com",
@@ -1508,6 +1516,9 @@ def heuristic_reject_reason(
         return "negative sentiment / complaint"
     if is_boilerplate_receipt(quote, url):
         return "wikipedia/corporate boilerplate"
+    source = str(post.get("source") or "").strip().lower()
+    if source in BLOCKED_RECEIPT_SOURCES or source == "r/reddit":
+        return "blocked meta source"
     platform = consumer_platform_label(post)
     if platform in PLATFORM_HOST_SUFFIX and not social_url_matches_platform(url, platform):
         return f"url host mismatch for {platform}"
@@ -1542,6 +1553,9 @@ def _enrich_consumer_receipt(
     if len(quote) < RECEIPT_HEURISTIC_MIN_CHARS:
         return None
     if is_boilerplate_receipt(quote, url):
+        return None
+    source = str(post.get("source") or "").strip().lower()
+    if source in BLOCKED_RECEIPT_SOURCES or source == "r/reddit":
         return None
     blob = f"{quote}\n{(post.get('body') or '')}".lower()
     if any(re.search(pat, blob) for pat in HEURISTIC_COMPLAINT_PATTERNS):

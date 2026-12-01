@@ -218,7 +218,7 @@ export function BrandSearch({ cards, className }: BrandSearchProps) {
                                                 <span className="block truncate text-xs text-slate-600">
                                                     {keywordHit
                                                         ? `Matches “${keywordHit}”`
-                                                        : `Unpriced Gap ${card.unpricedGap}/100 · ${card.unpricedGapLabel}`}
+                                                        : `Unpriced ${card.unpricedGap}/100 · ${card.unpricedGapLabel}`}
                                                 </span>
                                             </span>
                                         </button>

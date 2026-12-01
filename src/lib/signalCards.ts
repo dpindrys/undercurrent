@@ -87,7 +87,7 @@ const COMPLAINT_RE =
     /\b(issue|horrid|broken|fake|fakes|defect|customer service|refund|scam|lawsuit|worst|terrible|awful|trash|boycott\w*|unplayable|waste of money|disappointed|hate this|sucks|overpriced|skip this|regret\w*)\b/i;
 
 const BOILERPLATE_RE =
-    /wikipedia|wikimedia|welcome to\s+|official website|shop by departments|investor relations|stock price|yahoo finance/i;
+    /wikipedia|wikimedia|welcome to\s+|official website|shop by departments|investor relations|stock price|yahoo finance|case study|organic strategy|community participation/i;
 
 function isBoilerplateReceipt(receipt: SocialReceipt): boolean {
     const blob = `${receipt.quote || ""}\n${receipt.url || ""}\n${receipt.source || ""}`;
@@ -97,6 +97,7 @@ function isBoilerplateReceipt(receipt: SocialReceipt): boolean {
 function isValidPlatformReceipt(receipt: SocialReceipt): boolean {
     const source = (receipt.source || "").trim().toLowerCase();
     const url = (receipt.url || "").toLowerCase();
+    if (source === "r/reddit" || source === "reddit") return false;
     if (source === "tiktok") return url.includes("tiktok.com");
     if (source === "instagram") return url.includes("instagram.com");
     if (source === "facebook") return url.includes("facebook.com");
@@ -146,10 +147,14 @@ function clampScore(value: number): number {
     return Math.min(100, Math.max(0, Math.round(value)));
 }
 
+export const UNPRICED_SCORE_TOOLTIP =
+    "Measures how far real-world consumer buzz (0–100) is outpacing the stock's 30-day price move and financial news coverage.";
+
 /**
- * Continuous Unpriced Gap (0–100).
- * Clamps the 30d move so steep crashes can't alone pin every name at 100,
- * and weights buying buzz higher so 85+ needs genuinely strong consumer chatter.
+ * Continuous Unpriced Score (0–100).
+ * Clamps the 30d move so steep crashes can't alone max the score, weights
+ * buying buzz higher so 85+ needs strong consumer chatter, and soft-caps
+ * the top end so strong setups land around 84–94 instead of 100/100.
  */
 export function computeUnpricedGap(
     buyingBuzz: number,
@@ -157,13 +162,17 @@ export function computeUnpricedGap(
     crowdingScore: number,
 ): number {
     const clampedPrice = Math.max(-15, Math.min(35, priceChange30dPct));
-    const raw = buyingBuzz * 1.25 - clampedPrice * 1.25 - crowdingScore * 0.35;
-    let gap = Math.max(0, Math.min(100, Math.round(raw)));
-    // Huge Disconnect (85+) requires real consumer heat — not just a beaten-down chart.
+    const raw = buyingBuzz * 1.15 - clampedPrice * 1.1 - crowdingScore * 0.4;
+    let gap = Math.max(0, Math.min(100, raw));
+    // Still Under Radar (85+) requires real consumer heat — not just a beaten-down chart.
     if (buyingBuzz < 65) {
         gap = Math.min(gap, 84);
     }
-    return gap;
+    // Soft-compress the top so strong names cluster ~84–94 instead of pinning 100.
+    if (gap > 84) {
+        gap = 84 + (gap - 84) * 0.55;
+    }
+    return Math.max(0, Math.min(94, Math.round(gap)));
 }
 
 export function unpricedGapTier(gap: number): UnpricedGapTier {
@@ -176,14 +185,26 @@ export function unpricedGapTier(gap: number): UnpricedGapTier {
 export function unpricedGapLabel(tier: UnpricedGapTier): string {
     switch (tier) {
         case "huge":
-            return "Huge Disconnect";
+            return "Still Under Radar";
         case "wide":
-            return "Wide Gap";
+            return "Early Buzz";
         case "narrowing":
-            return "Narrowing";
+            return "Catching On";
         case "priced-in":
             return "Priced In";
     }
+}
+
+/** One-line calculation inputs shown under the Unpriced Score readout. */
+export function unpricedScoreBreakdown(
+    buyingBuzz: number,
+    priceChange30dPct: number,
+): string {
+    const move =
+        priceChange30dPct > 0
+            ? `+${priceChange30dPct.toFixed(1)}%`
+            : `${priceChange30dPct.toFixed(1)}%`;
+    return `Buzz ${buyingBuzz}/100 · Stock ${move} (30d)`;
 }
 
 /** Shared badge classes for homepage cards + check-page hero. */
@@ -260,15 +281,15 @@ export function gapRankExplanation(input: {
     const brand = (input.company || "This brand").trim() || "This brand";
     const n = input.total;
     if (input.rank === 1) {
-        return `${brand} has the widest gap among the ${n} tracked brands.`;
+        return `${brand} has the highest unpriced score among the ${n} tracked brands.`;
     }
     if (input.rank === 2) {
-        return `${brand} has the 2nd-widest gap among the ${n} tracked brands.`;
+        return `${brand} has the 2nd-highest unpriced score among the ${n} tracked brands.`;
     }
     if (input.rank === 3) {
-        return `${brand} has the 3rd-widest gap among the ${n} tracked brands.`;
+        return `${brand} has the 3rd-highest unpriced score among the ${n} tracked brands.`;
     }
-    return `${brand} ranks #${input.rank} by gap among the ${n} tracked brands.`;
+    return `${brand} ranks #${input.rank} by unpriced score among the ${n} tracked brands.`;
 }
 
 /** Pair a 30d percent move with a plain-English stock-price label. */

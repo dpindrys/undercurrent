@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { useState, type MouseEvent } from "react";
-import { Share04 } from "@untitledui/icons";
+import { HelpCircle, Share04 } from "@untitledui/icons";
 import { CompanyLogo } from "@/src/components/discovery/CompanyLogo";
 import {
+    UNPRICED_SCORE_TOOLTIP,
     unpricedGapAccentClass,
     unpricedGapBadgeClass,
     unpricedGapLabelClass,
     unpricedGapPanelClass,
+    unpricedScoreBreakdown,
     type SignalCardModel,
 } from "@/src/lib/signalCards";
 import { cx } from "@/utils/cx";
@@ -56,7 +58,7 @@ export function SignalCard({
 
     const body = (
         <article
-            title={`Unpriced Gap ${card.unpricedGap}/100 · ${card.unpricedGapLabel}`}
+            title={`Unpriced score ${card.unpricedGap}/100 · ${card.unpricedGapLabel}`}
             className={cx(
                 "flex aspect-[4/5] h-full flex-col overflow-hidden rounded-2xl border border-slate-200 border-t-4 bg-white p-5 shadow-sm transition hover:shadow-md",
                 accentClass,
@@ -87,31 +89,43 @@ export function SignalCard({
 
             <div
                 className={cx(
-                    "mt-4 flex shrink-0 items-stretch justify-between gap-3 border-l-4 px-4 py-3.5",
+                    "mt-4 shrink-0 border-l-4 px-4 py-3.5",
                     unpricedGapPanelClass(card.unpricedGapTier),
                 )}
             >
-                <div className="flex min-w-0 flex-col justify-between gap-2">
-                    <p
-                        className={cx(
-                            "text-xs font-semibold tracking-[0.16em] uppercase",
-                            unpricedGapLabelClass(card.unpricedGapTier),
-                        )}
-                    >
-                        Gap score
+                <div className="flex items-stretch justify-between gap-3">
+                    <div className="flex min-w-0 flex-col justify-between gap-2">
+                        <p
+                            className={cx(
+                                "inline-flex items-center gap-1 text-xs font-semibold tracking-[0.16em] uppercase",
+                                unpricedGapLabelClass(card.unpricedGapTier),
+                            )}
+                        >
+                            Unpriced score
+                            <span
+                                className="inline-flex"
+                                title={UNPRICED_SCORE_TOOLTIP}
+                                aria-label={UNPRICED_SCORE_TOOLTIP}
+                            >
+                                <HelpCircle className="size-3.5 opacity-70" aria-hidden="true" />
+                            </span>
+                        </p>
+                        <span
+                            className={cx(
+                                "inline-flex w-fit items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1",
+                                unpricedGapBadgeClass(card.unpricedGapTier),
+                            )}
+                        >
+                            {card.unpricedGapLabel}
+                        </span>
+                    </div>
+                    <p className="flex items-center justify-end self-stretch text-right text-4xl leading-none font-semibold tracking-tight text-slate-950">
+                        {card.unpricedGap}
+                        <span className="text-lg font-semibold text-slate-500">/100</span>
                     </p>
-                    <span
-                        className={cx(
-                            "inline-flex w-fit items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1",
-                            unpricedGapBadgeClass(card.unpricedGapTier),
-                        )}
-                    >
-                        {card.unpricedGapLabel}
-                    </span>
                 </div>
-                <p className="flex items-center justify-end self-stretch text-right text-4xl leading-none font-semibold tracking-tight text-slate-950">
-                    {card.unpricedGap}
-                    <span className="text-lg font-semibold text-slate-500">/100</span>
+                <p className="mt-2.5 text-[11px] leading-snug font-medium text-slate-600">
+                    {unpricedScoreBreakdown(card.buyingBuzz, card.priceChange30d)}
                 </p>
             </div>
 

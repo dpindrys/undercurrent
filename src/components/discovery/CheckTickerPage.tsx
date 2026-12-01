@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Share04 } from "@untitledui/icons";
+import { HelpCircle, Share04 } from "@untitledui/icons";
 import { useSocialSignals } from "@/hooks/useSocialSignals";
 import { CompanyLogo } from "@/src/components/discovery/CompanyLogo";
 import { ConsumerBuzzFeed } from "@/src/components/discovery/ConsumerBuzzFeed";
@@ -17,9 +17,11 @@ import {
     mapStockToSignalCard,
     plainInvestorChatterLabel,
     rankByUnpricedGap,
+    UNPRICED_SCORE_TOOLTIP,
     unpricedGapBadgeClass,
     unpricedGapLabelClass,
     unpricedGapPanelClass,
+    unpricedScoreBreakdown,
 } from "@/src/lib/signalCards";
 import type { Stock } from "@/src/types/stock";
 import { cx } from "@/utils/cx";
@@ -320,11 +322,21 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                                         <p
                                             id="gap-score-heading"
                                             className={cx(
-                                                "text-xs font-semibold tracking-[0.16em] uppercase",
+                                                "inline-flex items-center gap-1.5 text-xs font-semibold tracking-[0.16em] uppercase",
                                                 unpricedGapLabelClass(card.unpricedGapTier),
                                             )}
                                         >
-                                            Gap score
+                                            Unpriced score
+                                            <span
+                                                className="inline-flex"
+                                                title={UNPRICED_SCORE_TOOLTIP}
+                                                aria-label={UNPRICED_SCORE_TOOLTIP}
+                                            >
+                                                <HelpCircle
+                                                    className="size-3.5 opacity-70"
+                                                    aria-hidden="true"
+                                                />
+                                            </span>
                                         </p>
                                         <span
                                             className={cx(
@@ -342,6 +354,9 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                                         </span>
                                     </p>
                                 </div>
+                                <p className="mt-3 text-sm font-medium text-slate-600">
+                                    {unpricedScoreBreakdown(card.buyingBuzz, card.priceChange30d)}
+                                </p>
                                 {gapStanding && (
                                     <p className="mt-4 max-w-2xl text-base leading-relaxed font-medium text-slate-800">
                                         {gapStanding.explanation}
@@ -411,7 +426,7 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                         <details className="group mt-12 border-t border-slate-200 pt-8">
                             <summary className="cursor-pointer list-none text-sm font-semibold text-slate-900 marker:content-none focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden">
                                 <span className="inline-flex items-center gap-2">
-                                    How the gap is calculated
+                                    How the unpriced score is calculated
                                     <span
                                         className="text-slate-400 transition group-open:rotate-180"
                                         aria-hidden="true"
@@ -422,10 +437,12 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                             </summary>
                             <div className="mt-4 max-w-2xl space-y-3 text-sm leading-relaxed text-slate-600">
                                 <p>
-                                    <span className="font-semibold text-slate-800">Gap score</span>{" "}
+                                    <span className="font-semibold text-slate-800">
+                                        Unpriced score
+                                    </span>{" "}
                                     ranks brands by how far consumer buying buzz sits ahead of the
                                     recent stock move and finance-sub crowding. Higher scores mean
-                                    a wider disconnect — not a forecast.
+                                    more of the buzz still looks unpriced — not a forecast.
                                 </p>
                                 <p>
                                     <span className="font-semibold text-slate-800">Buying buzz</span>{" "}
