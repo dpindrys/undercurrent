@@ -2,10 +2,9 @@
 
 import Link from "next/link";
 import { useState, type MouseEvent } from "react";
-import { HelpCircle, Share04 } from "@untitledui/icons";
+import { Share04 } from "@untitledui/icons";
 import { CompanyLogo } from "@/src/components/discovery/CompanyLogo";
 import {
-    UNPRICED_SCORE_TOOLTIP,
     unpricedGapAccentClass,
     unpricedGapBadgeClass,
     unpricedGapLabelClass,
@@ -97,18 +96,11 @@ export function SignalCard({
                     <div className="flex min-w-0 flex-col justify-between gap-2">
                         <p
                             className={cx(
-                                "inline-flex items-center gap-1 text-xs font-semibold tracking-[0.16em] uppercase",
+                                "text-xs font-semibold tracking-[0.16em] uppercase",
                                 unpricedGapLabelClass(card.unpricedGapTier),
                             )}
                         >
                             Unpriced score
-                            <span
-                                className="inline-flex"
-                                title={UNPRICED_SCORE_TOOLTIP}
-                                aria-label={UNPRICED_SCORE_TOOLTIP}
-                            >
-                                <HelpCircle className="size-3.5 opacity-70" aria-hidden="true" />
-                            </span>
                         </p>
                         <span
                             className={cx(

@@ -165,12 +165,12 @@ export function DiscoveryToolbar({
                     <div
                         className="mt-2 h-2.5 w-full rounded-full bg-gradient-to-r from-emerald-500 via-amber-400 to-rose-500"
                         role="img"
-                        aria-label="Color spectrum from Unpriced Buzz through Catching On to Priced In"
+                        aria-label="Color spectrum from Under the Radar through Catching On to Priced In"
                     />
                     <div className="mt-2 flex flex-wrap justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">
                             <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-                            Unpriced
+                            Under the Radar
                         </span>
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900">
                             <span className="size-1.5 rounded-full bg-amber-500" aria-hidden="true" />
@@ -181,6 +181,10 @@ export function DiscoveryToolbar({
                             Priced In
                         </span>
                     </div>
+                    <p className="mt-3 text-sm leading-relaxed text-slate-500">
+                        Measures how far real-world buying buzz is outpacing the 30-day stock move —
+                        from Under the Radar (85+) to Priced In (0–34).
+                    </p>
                 </div>
             </div>
 

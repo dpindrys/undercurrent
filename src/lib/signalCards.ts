@@ -87,7 +87,7 @@ const COMPLAINT_RE =
     /\b(issue|horrid|broken|fake|fakes|defect|customer service|refund|scam|lawsuit|worst|terrible|awful|trash|boycott\w*|unplayable|waste of money|disappointed|hate this|sucks|overpriced|skip this|regret\w*)\b/i;
 
 const BOILERPLATE_RE =
-    /wikipedia|wikimedia|welcome to\s+|official website|shop by departments|investor relations|stock price|yahoo finance|case study|organic strategy|community participation/i;
+    /wikipedia|wikimedia|welcome to\s+|official website|shop by departments|investor relations|stock price|yahoo finance|case study|organic strategy|community participation|the site owner hides|link to reddit\.com/i;
 
 function isBoilerplateReceipt(receipt: SocialReceipt): boolean {
     const blob = `${receipt.quote || ""}\n${receipt.url || ""}\n${receipt.source || ""}`;
@@ -146,9 +146,6 @@ export function computeBuyingBuzz(
 function clampScore(value: number): number {
     return Math.min(100, Math.max(0, Math.round(value)));
 }
-
-export const UNPRICED_SCORE_TOOLTIP =
-    "Measures how far real-world consumer buzz (0–100) is outpacing the stock's 30-day price move and financial news coverage.";
 
 /**
  * Continuous Unpriced Score (0–100).

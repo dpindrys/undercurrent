@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { HelpCircle, Share04 } from "@untitledui/icons";
+import { Share04 } from "@untitledui/icons";
 import { useSocialSignals } from "@/hooks/useSocialSignals";
 import { CompanyLogo } from "@/src/components/discovery/CompanyLogo";
 import { ConsumerBuzzFeed } from "@/src/components/discovery/ConsumerBuzzFeed";
@@ -17,7 +17,6 @@ import {
     mapStockToSignalCard,
     plainInvestorChatterLabel,
     rankByUnpricedGap,
-    UNPRICED_SCORE_TOOLTIP,
     unpricedGapBadgeClass,
     unpricedGapLabelClass,
     unpricedGapPanelClass,
@@ -322,21 +321,11 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                                         <p
                                             id="gap-score-heading"
                                             className={cx(
-                                                "inline-flex items-center gap-1.5 text-xs font-semibold tracking-[0.16em] uppercase",
+                                                "text-xs font-semibold tracking-[0.16em] uppercase",
                                                 unpricedGapLabelClass(card.unpricedGapTier),
                                             )}
                                         >
                                             Unpriced score
-                                            <span
-                                                className="inline-flex"
-                                                title={UNPRICED_SCORE_TOOLTIP}
-                                                aria-label={UNPRICED_SCORE_TOOLTIP}
-                                            >
-                                                <HelpCircle
-                                                    className="size-3.5 opacity-70"
-                                                    aria-hidden="true"
-                                                />
-                                            </span>
                                         </p>
                                         <span
                                             className={cx(

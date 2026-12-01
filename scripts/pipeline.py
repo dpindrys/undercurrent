@@ -141,6 +141,8 @@ BOILERPLATE_PATTERNS = [
     r"case study",
     r"organic strategy",
     r"community participation",
+    r"the site owner hides",
+    r"link to reddit\.com",
 ]
 # Meta / non-consumer sources that must never land in Real Consumer Proof.
 BLOCKED_RECEIPT_SOURCES = {
