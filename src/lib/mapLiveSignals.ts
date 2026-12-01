@@ -104,6 +104,7 @@ function parseSocialSources(raw: unknown): SocialSources | null {
         instagram: asCount(obj.instagram),
         facebook: asCount(obj.facebook),
         investor_subs: asCount(obj.investor_subs),
+        investor_upvotes: asCount(obj.investor_upvotes),
         trends: asCount(obj.trends),
     };
 }
@@ -118,6 +119,7 @@ function resolveSocialSources(signal: LiveSignalRow): SocialSources {
             instagram: 0,
             facebook: 0,
             investor_subs: 0,
+            investor_upvotes: 0,
             trends: 0,
         }
     );
@@ -318,6 +320,7 @@ export function mergeLiveWithMock(liveStocks: Stock[], mockStocks: Stock[]): Sto
                 instagram: 0,
                 facebook: 0,
                 investor_subs: 0,
+                investor_upvotes: 0,
                 trends: 0,
             },
             isLive: false,

@@ -71,15 +71,54 @@ export interface SocialSources {
     instagram: number;
     facebook: number;
     investor_subs: number;
+    /** Sum of finance-sub upvotes over the 14d investor window. */
+    investor_upvotes?: number;
     trends?: number;
 }
 
-export type InvestorChatterLevel = "quiet" | "building" | "crowded";
+export type InvestorChatterLevel = "quiet" | "early-dd" | "crowded";
 
+/** Crowding only counts when finance-sub volume is high AND price already ran. */
+export const INVESTOR_CROWD_POSTS = 12;
+export const INVESTOR_CROWD_UPVOTES = 1500;
+export const INVESTOR_CROWD_PRICE_PCT = 8;
+
+export function isCrowdedInvestorWave(opts: {
+    posts: number;
+    upvotes: number;
+    /** Signed 30d return as a percent (e.g. 8.5 for +8.5%). */
+    priceChange30dPct: number;
+}): boolean {
+    const volumeCrowd =
+        opts.posts > INVESTOR_CROWD_POSTS || opts.upvotes > INVESTOR_CROWD_UPVOTES;
+    return volumeCrowd && opts.priceChange30dPct > INVESTOR_CROWD_PRICE_PCT;
+}
+
+export function investorChatterLevelFromActivity(opts: {
+    posts: number;
+    upvotes?: number;
+    /** Signed 30d return as a percent. */
+    priceChange30dPct: number;
+}): InvestorChatterLevel {
+    const upvotes = opts.upvotes ?? 0;
+    if (
+        isCrowdedInvestorWave({
+            posts: opts.posts,
+            upvotes,
+            priceChange30dPct: opts.priceChange30dPct,
+        })
+    ) {
+        return "crowded";
+    }
+    if (opts.posts >= 1) return "early-dd";
+    return "quiet";
+}
+
+/** @deprecated Prefer investorChatterLevelFromActivity with post/upvote counts. */
 export function investorChatterLevel(score: number | undefined | null): InvestorChatterLevel {
     const value = typeof score === "number" && Number.isFinite(score) ? score : 0;
     if (value >= 45) return "crowded";
-    if (value >= 20) return "building";
+    if (value >= 1) return "early-dd";
     return "quiet";
 }
 
@@ -87,8 +126,8 @@ export function investorChatterLabel(level: InvestorChatterLevel): string {
     switch (level) {
         case "crowded":
             return "Crowded on WSB";
-        case "building":
-            return "Building on finance subs";
+        case "early-dd":
+            return "Early DD Spotted";
         default:
             return "Quiet";
     }

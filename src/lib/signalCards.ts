@@ -8,7 +8,8 @@ import type {
 } from "@/src/types/stock";
 import {
     investorChatterLabel,
-    investorChatterLevel,
+    investorChatterLevelFromActivity,
+    isCrowdedInvestorWave,
     isInvestorBuzzReceipt,
     type InvestorChatterLevel,
 } from "@/src/types/stock";
@@ -49,7 +50,15 @@ export interface SignalCardModel {
 }
 
 function emptySocialSources(): SocialSources {
-    return { reddit: 0, tiktok: 0, instagram: 0, facebook: 0, investor_subs: 0, trends: 0 };
+    return {
+        reddit: 0,
+        tiktok: 0,
+        instagram: 0,
+        facebook: 0,
+        investor_subs: 0,
+        investor_upvotes: 0,
+        trends: 0,
+    };
 }
 
 export function buildSourcePills(sources: SocialSources | undefined | null): SourcePill[] {
@@ -107,16 +116,32 @@ export function computeChannelBuyingBuzz(
 
 /**
  * 0–30 Unpriced · 31–70 Catching On · 71–100 Priced In
- * Blends parity, recent price appreciation, finance-subreddit crowding, and
- * Buying Buzz (high buzz vs quiet price pulls toward Unpriced).
+ * Blends parity, recent price appreciation, and Buying Buzz.
+ * Finance-sub crowding only pushes priced-in when it's a confirmed meme wave
+ * (>12 posts or >1,500 upvotes) AND 30d price change > +8%.
  */
 export function computePricedInPct(
-    stock: Pick<Stock, "parityScore" | "priceChange30d" | "investorChatterScore">,
+    stock: Pick<
+        Stock,
+        "parityScore" | "priceChange30d" | "investorChatterScore" | "socialSources"
+    >,
     buyingBuzz: number,
 ): number {
     const pricePct = (stock.priceChange30d ?? 0) * 100;
-    const investor = Math.min(100, Math.max(0, stock.investorChatterScore ?? 0));
-    const unpricedPressure = Math.max(0, buyingBuzz - Math.max(0, pricePct)) * 0.35;
+    const posts = stock.socialSources?.investor_subs ?? 0;
+    const upvotes = stock.socialSources?.investor_upvotes ?? 0;
+    const crowded = isCrowdedInvestorWave({
+        posts,
+        upvotes,
+        priceChange30dPct: pricePct,
+    });
+    // Early DD (light/moderate finance chatter, price flat/down) stays Unpriced.
+    const investor = crowded
+        ? Math.min(100, Math.max(0, stock.investorChatterScore ?? 0))
+        : 0;
+    const earlyDdRelief = !crowded && posts >= 1 && pricePct <= 8 ? 12 : 0;
+    const unpricedPressure =
+        Math.max(0, buyingBuzz - Math.max(0, pricePct)) * 0.35 + earlyDdRelief;
     const raw =
         stock.parityScore * 0.4 +
         Math.max(0, pricePct + 5) * 1.15 +
@@ -195,6 +220,7 @@ export function projectCardForPlatforms(
             parityScore: card.parityScore,
             priceChange30d: card.priceChange30d / 100,
             investorChatterScore: card.investorChatterScore,
+            socialSources: card.socialSources,
         },
         buyingBuzz,
     );
@@ -332,7 +358,12 @@ export function mapStockToSignalCard(stock: Stock): SignalCardModel {
         );
     const sectorLabel = sectors.find((s) => s.id === stock.sectorId)?.name ?? "Consumer";
     const socialSources = stock.socialSources ?? emptySocialSources();
-    const chatterLevel = investorChatterLevel(stock.investorChatterScore);
+    const priceChange30dPct = (stock.priceChange30d ?? 0) * 100;
+    const chatterLevel = investorChatterLevelFromActivity({
+        posts: socialSources.investor_subs ?? 0,
+        upvotes: socialSources.investor_upvotes ?? 0,
+        priceChange30dPct,
+    });
 
     return {
         ticker: stock.ticker,
@@ -340,7 +371,7 @@ export function mapStockToSignalCard(stock: Stock): SignalCardModel {
         sectorId: stock.sectorId,
         sectorLabel,
         currentPrice: stock.currentPrice,
-        priceChange30d: (stock.priceChange30d ?? 0) * 100,
+        priceChange30d: priceChange30dPct,
         buyingBuzz,
         pricedInPct,
         band,

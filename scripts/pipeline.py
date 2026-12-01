@@ -93,10 +93,11 @@ SIZING_ONLY_PATTERNS = [
 ]
 RECEIPT_MIN_CHARS = 60
 RECEIPT_MAX_CHARS = 160
-# Fast heuristic gatekeeper: keep short-but-real consumer receipts (>=35 chars).
-RECEIPT_HEURISTIC_MIN_CHARS = 35
+# Fast heuristic gatekeeper: keep short-but-real consumer receipts (>=25 chars).
+RECEIPT_HEURISTIC_MIN_CHARS = 25
 # Persist up to this many Gatekeeper-filtered consumer quotes per ticker.
 RECEIPT_STORE_LIMIT = 50
+RECEIPT_INSERT_CHUNK = 25
 REDDIT_SEARCH_LIMIT = 50
 # Explicit CS/defect complaints — used by the loose heuristic gatekeeper.
 HEURISTIC_COMPLAINT_PATTERNS = [
@@ -104,6 +105,10 @@ HEURISTIC_COMPLAINT_PATTERNS = [
     r"\bhorrid\b",
     r"\bbroken\b",
 ]
+# Finance-sub crowding → only then push priced-in (with a price confirmation).
+INVESTOR_CROWD_POSTS = 12
+INVESTOR_CROWD_UPVOTES = 1500
+INVESTOR_CROWD_PRICE_PCT = 0.08
 MASSIVE_BASE = "https://api.massive.com"
 SERPAPI_BASE = "https://serpapi.com/search.json"
 # Investor / meta-chatter subs — scored separately from niche consumer demand.
@@ -806,11 +811,44 @@ def score_investor_chatter(posts: list[dict[str, Any]]) -> int:
     return clamp(0.70 * intensity + 0.20 * breadth_bonus + 0.10 * volume_bonus)
 
 
-def fetch_investor_chatter(ticker: str, company: str) -> tuple[int, list[dict[str, Any]], int]:
+def investor_upvote_total(posts: list[dict[str, Any]]) -> int:
+    return int(sum(max(0, int(p.get("score") or 0)) for p in posts))
+
+
+def is_crowded_investor_wave(
+    post_count: int,
+    upvote_total: int,
+    price_change_30d: float,
+) -> bool:
+    """True only for meme/crowd waves confirmed by a real price move."""
+    volume_crowd = post_count > INVESTOR_CROWD_POSTS or upvote_total > INVESTOR_CROWD_UPVOTES
+    return bool(volume_crowd and price_change_30d > INVESTOR_CROWD_PRICE_PCT)
+
+
+def effective_investor_chatter_score(
+    raw_score: int,
+    post_count: int,
+    upvote_total: int,
+    price_change_30d: float,
+) -> int:
+    """
+    Early DD (1–12 finance posts, price flat/down) must NOT inflate priced-in.
+    Only crowded waves with a confirming >8% 30d move keep the raw crowding score.
+    """
+    if is_crowded_investor_wave(post_count, upvote_total, price_change_30d):
+        return clamp(raw_score)
+    # Light/moderate DD chatter stays informative in social_sources but scores ~0 for parity.
+    return 0
+
+
+def fetch_investor_chatter(
+    ticker: str, company: str
+) -> tuple[int, list[dict[str, Any]], int, int]:
     """
     Separate Reddit pass across WSB / stocks / ValueInvesting / investing.
-    High chatter pushes priced-in; never mixes into Real Consumer Proof quotes.
-    Returns (score, notable receipts, total finance-sub post count).
+    High chatter pushes priced-in only when crowded+price confirms; never mixes
+    into Real Consumer Proof quotes.
+    Returns (raw_score, notable receipts, finance-sub post count, upvote total).
     """
     queries: list[str] = []
     symbol = (ticker or "").strip().upper()
@@ -837,6 +875,7 @@ def fetch_investor_chatter(ticker: str, company: str) -> tuple[int, list[dict[st
 
     posts = dedupe_posts(filter_posts_by_age(collected, days=INVESTOR_LOOKBACK_DAYS))
     score = score_investor_chatter(posts)
+    upvotes = investor_upvote_total(posts)
 
     ranked = sorted(
         posts,
@@ -853,7 +892,7 @@ def fetch_investor_chatter(ticker: str, company: str) -> tuple[int, list[dict[st
         receipts.append(post)
         if len(receipts) >= 3:
             break
-    return score, receipts, len(posts)
+    return score, receipts, len(posts), upvotes
 
 
 def _platform_label(site: str) -> str:
@@ -1116,49 +1155,89 @@ def heuristic_reject_reason(post: dict[str, Any], keywords: list[str]) -> str | 
     return None
 
 
+def _enrich_consumer_receipt(post: dict[str, Any]) -> dict[str, Any] | None:
+    """Normalize quote/source for a consumer receipt; None if too short / missing URL."""
+    if post.get("signal_type") == "Investor Buzz" or is_finance_post(post):
+        return None
+    if not post.get("url"):
+        return None
+    raw = (post.get("quote_text") or "").strip()
+    if len(raw) < RECEIPT_HEURISTIC_MIN_CHARS:
+        body = re.sub(r"\s+", " ", (post.get("body") or "").strip())
+        if body and body.lower() not in raw.lower():
+            raw = f"{raw}. {body}".strip(" .")
+    quote = _clip_receipt_quote(raw)
+    if len(quote) < RECEIPT_HEURISTIC_MIN_CHARS:
+        return None
+    blob = f"{quote}\n{(post.get('body') or '')}".lower()
+    if any(re.search(pat, blob) for pat in HEURISTIC_COMPLAINT_PATTERNS):
+        return None
+    platform = consumer_platform_label(post)
+    enriched = dict(post)
+    enriched["quote_text"] = quote
+    enriched["signal_type"] = (post.get("signal_type") or "Social Signal").strip() or "Social Signal"
+    if platform in {"TikTok", "Instagram", "Facebook"}:
+        enriched["source"] = platform
+    elif not str(enriched.get("source") or "").startswith("r/"):
+        enriched["source"] = "Reddit"
+    return enriched
+
+
 def heuristic_gatekeeper(
     posts: list[dict[str, Any]],
     company: str,
     keywords: list[str],
 ) -> list[dict[str, Any]]:
-    """Fast non-LLM filter: keep up to 50 consumer quotes (>=35 chars, no CS/spam)."""
+    """Fast non-LLM filter: keep up to 50 consumer quotes (>=25 chars, no CS/spam)."""
     del company  # kept for call-site compatibility
     scored: list[tuple[float, dict[str, Any]]] = []
+    rejected = 0
     for post in posts:
-        if post.get("signal_type") == "Investor Buzz" or is_finance_post(post):
-            continue
         reason = heuristic_reject_reason(post, keywords)
         if reason:
+            rejected += 1
             continue
-        raw = (post.get("quote_text") or "").strip()
-        # Prefer title + selftext context already assembled for Reddit.
-        if len(raw) < RECEIPT_HEURISTIC_MIN_CHARS:
-            body = re.sub(r"\s+", " ", (post.get("body") or "").strip())
-            if body and body.lower() not in raw.lower():
-                raw = f"{raw}. {body}".strip(" .")
-        quote = _clip_receipt_quote(raw)
-        if len(quote) < RECEIPT_HEURISTIC_MIN_CHARS:
+        enriched = _enrich_consumer_receipt(post)
+        if enriched is None:
+            rejected += 1
             continue
+        quote = enriched["quote_text"]
         length_score = 1.0 if RECEIPT_MIN_CHARS <= len(quote) <= RECEIPT_MAX_CHARS else 0.55
         intent_score = 1.5 if has_intent((post.get("body") or quote).lower()) else 0.5
         engagement = min(post.get("score") or 0, 100) / 40.0 + min(post.get("num_comments") or 0, 50) / 25.0
-        platform = consumer_platform_label(post)
-        # Slightly prefer social-video platforms so they surface alongside Reddit.
+        platform = consumer_platform_label(enriched)
         platform_bonus = (
             0.45 if platform in {"TikTok", "Instagram"} else 0.35 if platform == "Facebook" else 0.0
         )
         total = length_score + intent_score + engagement + platform_bonus
-        enriched = dict(post)
-        enriched["quote_text"] = quote
-        if platform in {"TikTok", "Instagram", "Facebook"}:
-            enriched["source"] = platform
-        elif not str(enriched.get("source") or "").startswith("r/"):
-            enriched["source"] = "Reddit"
         enriched["gatekeeper"] = "heuristic"
         scored.append((total, enriched))
 
     scored.sort(key=lambda item: item[0], reverse=True)
-    return _interleave_platform_receipts(scored, RECEIPT_STORE_LIMIT)
+    kept = _interleave_platform_receipts(scored, RECEIPT_STORE_LIMIT)
+    print(f"  gatekeeper(heuristic): pool={len(posts)} rejected={rejected} kept={len(kept)}")
+    return kept
+
+
+def fallback_keep_receipts(posts: list[dict[str, Any]], limit: int = RECEIPT_STORE_LIMIT) -> list[dict[str, Any]]:
+    """
+    Last-resort keep path when the main gatekeeper returns too few quotes.
+    Still drops investor buzz + explicit CS complaints; requires >=25 chars + URL.
+    """
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for post in posts:
+        enriched = _enrich_consumer_receipt(post)
+        if enriched is None:
+            continue
+        if any(re.search(pat, (enriched["quote_text"] or "").lower()) for pat in SPAM_PATTERNS):
+            continue
+        engagement = float(post.get("score") or 0) + float(post.get("num_comments") or 0)
+        enriched["gatekeeper"] = "fallback"
+        scored.append((engagement, enriched))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    kept = _interleave_platform_receipts(scored, limit)
+    print(f"  gatekeeper(fallback): kept {len(kept)} receipt(s) from {len(posts)} candidates")
+    return kept
 
 
 def _interleave_platform_receipts(
@@ -1380,9 +1459,7 @@ def apply_receipt_gatekeeper(
     compatibility / future re-ranking).
     """
     del ticker, openai_key, anthropic_key  # call-site compatibility
-    heuristic = heuristic_gatekeeper(posts, company, keywords)
-    print(f"  gatekeeper(heuristic): kept {len(heuristic)} receipt(s)")
-    return heuristic
+    return heuristic_gatekeeper(posts, company, keywords)
 
 
 def fetch_google_trends(keywords: list[str]) -> list[float]:
@@ -1451,9 +1528,12 @@ def compute_social_metrics(
             active_subs.add(sub)
 
     # 3) Investor crowding pass (WSB / stocks / ValueInvesting / investing).
-    investor_chatter_score, investor_receipts, investor_post_count = fetch_investor_chatter(
-        ticker, company
-    )
+    (
+        investor_chatter_score_raw,
+        investor_receipts,
+        investor_post_count,
+        investor_upvote_total,
+    ) = fetch_investor_chatter(ticker, company)
 
     # 4) TikTok + Instagram + Facebook weekly velocity (SerpApi or DDGS fallback).
     social_video_score, social_video_receipts, platform_counts = fetch_social_video_signals(
@@ -1497,6 +1577,11 @@ def compute_social_metrics(
         openai_key=openai_key,
         anthropic_key=anthropic_key,
     )
+    # Never leave Real Consumer Proof empty when the pool had usable quotes.
+    if len(gated_receipts) < 10 and consumer_pool:
+        fallback = fallback_keep_receipts(consumer_pool, limit=RECEIPT_STORE_LIMIT)
+        if len(fallback) > len(gated_receipts):
+            gated_receipts = fallback
 
     # Persist up to 50 gated consumer proofs + tagged investor receipts (UI filters Investor Buzz).
     consumer_kept = gated_receipts[:RECEIPT_STORE_LIMIT]
@@ -1507,8 +1592,15 @@ def compute_social_metrics(
         url_key = (post.get("url") or post.get("quote_text") or "").lower()
         if not url_key or url_key in seen_urls:
             continue
+        if not (post.get("quote_text") or "").strip():
+            continue
         seen_urls.add(url_key)
         final_receipts.append(post)
+
+    print(
+        f"  receipts: pool={len(consumer_pool)} consumer={len(consumer_kept)} "
+        f"investor={len(investor_receipts)} final={len(final_receipts)}"
+    )
 
     social_spark = normalize_series(trends) if trends else normalize_series(
         [float(p["score"]) for p in sorted(all_posts, key=lambda p: p["created_utc"])][-30:]
@@ -1520,6 +1612,7 @@ def compute_social_metrics(
         "instagram": int(platform_counts.get("instagram") or 0),
         "facebook": int(platform_counts.get("facebook") or 0),
         "investor_subs": investor_post_count,
+        "investor_upvotes": investor_upvote_total,
         "trends": 1 if trends else 0,
     }
 
@@ -1530,13 +1623,14 @@ def compute_social_metrics(
             "social_velocity": social_velocity,
             "breadth": breadth,
             "demand_conviction": demand_conviction,
-            "investor_chatter_score": investor_chatter_score,
+            "investor_chatter_score": investor_chatter_score_raw,
+            "investor_posts": investor_post_count,
+            "investor_upvotes": investor_upvote_total,
             "social_video_score": social_video_score,
             "social_sources": social_sources,
             "raw_demand_strength": raw_demand,
             "social_sparkline": social_spark,
             "reddit_posts": len(all_posts),
-            "investor_posts": investor_post_count,
             "intent_hits": intent_hits,
         },
         final_receipts,
@@ -1637,21 +1731,92 @@ def upsert_daily_signal(client: Client, row: dict[str, Any]) -> None:
 
 
 def replace_receipts(client: Client, signal_date: str, ticker: str, receipts: list[dict[str, Any]]) -> None:
-    client.table("receipts").delete().eq("signal_date", signal_date).eq("ticker", ticker).execute()
-    if not receipts:
+    """
+    Replace receipts for (ticker, signal_date).
+
+    Builds a clean payload first; only deletes the prior day after we know we have
+    rows to write (or intentionally clear). Chunks inserts and logs Supabase errors.
+    """
+    payload: list[dict[str, Any]] = []
+    for r in receipts:
+        quote = str(r.get("quote_text") or "").strip()
+        if len(quote) < RECEIPT_HEURISTIC_MIN_CHARS:
+            continue
+        source = str(r.get("source") or "").strip() or "Reddit"
+        signal_type = str(r.get("signal_type") or "").strip() or "Social Signal"
+        payload.append(
+            {
+                "signal_date": signal_date,
+                "ticker": ticker,
+                "signal_type": signal_type,
+                "source": source,
+                "quote_text": quote[:2000],
+                "url": (r.get("url") or None),
+            }
+        )
+
+    if not payload:
+        # Never wipe a good prior write when today's scrape timed out / returned nothing.
+        print(f"  receipts upsert {ticker}: 0 clean quotes — preserving existing rows")
         return
-    payload = [
+
+    try:
+        client.table("receipts").delete().eq("signal_date", signal_date).eq("ticker", ticker).execute()
+    except Exception as exc:  # noqa: BLE001
+        print(f"  ERROR receipts delete {ticker}@{signal_date}: {exc}")
+        raise
+
+    inserted = 0
+    try:
+        for i in range(0, len(payload), RECEIPT_INSERT_CHUNK):
+            chunk = payload[i : i + RECEIPT_INSERT_CHUNK]
+            result = client.table("receipts").insert(chunk).execute()
+            inserted += len(result.data or chunk)
+        print(f"  receipts upsert {ticker}: wrote {inserted}/{len(payload)} quote(s)")
+    except Exception as exc:  # noqa: BLE001
+        print(
+            f"  ERROR receipts insert {ticker}@{signal_date} "
+            f"(inserted={inserted}/{len(payload)}): {exc}"
+        )
+        raise
+
+
+def copy_forward_receipts(
+    client: Client,
+    ticker: str,
+    signal_date: str,
+) -> list[dict[str, Any]]:
+    """If today's scrape produced no receipts, reuse the newest prior day's quotes."""
+    try:
+        result = (
+            client.table("receipts")
+            .select("signal_date,signal_type,source,quote_text,url")
+            .eq("ticker", ticker)
+            .lt("signal_date", signal_date)
+            .order("signal_date", desc=True)
+            .limit(RECEIPT_STORE_LIMIT)
+            .execute()
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"  ERROR receipts copy-forward lookup {ticker}: {exc}")
+        return []
+
+    rows = result.data or []
+    if not rows:
+        return []
+    prior_date = rows[0].get("signal_date")
+    prior = [r for r in rows if r.get("signal_date") == prior_date]
+    print(f"  receipts copy-forward {ticker}: reusing {len(prior)} quote(s) from {prior_date}")
+    return [
         {
-            "signal_date": signal_date,
-            "ticker": ticker,
-            "signal_type": r["signal_type"],
-            "source": r["source"],
-            "quote_text": r["quote_text"],
-            "url": r.get("url") or None,
+            "signal_type": r.get("signal_type") or "Social Signal",
+            "source": r.get("source") or "Reddit",
+            "quote_text": r.get("quote_text") or "",
+            "url": r.get("url"),
         }
-        for r in receipts
+        for r in prior
+        if (r.get("quote_text") or "").strip()
     ]
-    client.table("receipts").insert(payload).execute()
 
 
 def gather_ticker(
@@ -1754,7 +1919,15 @@ def persist_ticker(client: Client, item: dict[str, Any]) -> dict[str, Any]:
     receipts = item["receipts"]
     signal_date = item["signal_date"]
 
-    investor_chatter = int(social.get("investor_chatter_score") or 0)
+    investor_posts = int(social.get("investor_posts") or 0)
+    investor_upvotes = int(social.get("investor_upvotes") or 0)
+    investor_chatter_raw = int(social.get("investor_chatter_score") or 0)
+    investor_chatter = effective_investor_chatter_score(
+        investor_chatter_raw,
+        investor_posts,
+        investor_upvotes,
+        float(market["price_change_30d"] or 0.0),
+    )
     news_coverage = int(social.get("news_coverage_score") or 0)
     parity, alpha = compute_parity_and_alpha(
         market["price_change_30d"],
@@ -1767,14 +1940,20 @@ def persist_ticker(client: Client, item: dict[str, Any]) -> dict[str, Any]:
     )
 
     current_price = market.get("current_price")
-    social_sources = social.get("social_sources") or {
-        "reddit": int(social.get("reddit_posts") or 0),
-        "tiktok": 0,
-        "instagram": 0,
-        "facebook": 0,
-        "investor_subs": int(social.get("investor_posts") or 0),
-        "trends": 0,
-    }
+    social_sources = dict(
+        social.get("social_sources")
+        or {
+            "reddit": int(social.get("reddit_posts") or 0),
+            "tiktok": 0,
+            "instagram": 0,
+            "facebook": 0,
+            "investor_subs": investor_posts,
+            "investor_upvotes": investor_upvotes,
+            "trends": 0,
+        }
+    )
+    social_sources["investor_subs"] = investor_posts
+    social_sources["investor_upvotes"] = investor_upvotes
     updated_at = datetime.now(tz=timezone.utc).isoformat()
     sparkline = {
         "price": market["price_sparkline"],
@@ -1782,6 +1961,8 @@ def persist_ticker(client: Client, item: dict[str, Any]) -> dict[str, Any]:
         "current_price": current_price,
         "demand_strength": social.get("demand_strength"),
         "investor_chatter_score": investor_chatter,
+        "investor_chatter_score_raw": investor_chatter_raw,
+        "investor_upvotes": investor_upvotes,
         "news_coverage_score": news_coverage,
         "news_count": int(social.get("news_count") or 0),
         "news_summary": social.get("news_summary"),
@@ -1810,16 +1991,40 @@ def persist_ticker(client: Client, item: dict[str, Any]) -> dict[str, Any]:
         "sparkline_data": sparkline,
     }
 
+    # If the scrape timed out to an empty pool, reuse the newest prior day's proofs
+    # so /check never shows All (0) while "Where the buzz is" still has counts.
+    consumer_receipts = [
+        r for r in receipts if not str(r.get("signal_type") or "").lower().startswith("investor")
+    ]
+    if not consumer_receipts:
+        forwarded = copy_forward_receipts(client, ticker, signal_date)
+        if forwarded:
+            receipts = forwarded + [
+                r for r in receipts if str(r.get("signal_type") or "").lower().startswith("investor")
+            ]
+
     try:
         upsert_daily_signal(client, signal_row)
         replace_receipts(client, signal_date, ticker, receipts)
     except APIError as exc:
         raise SystemExit(f"Supabase write failed for {ticker}: {exc}") from exc
+    except Exception as exc:  # noqa: BLE001
+        print(f"  ERROR persist receipts/signal {ticker}: {exc}")
+        raise SystemExit(f"Supabase write failed for {ticker}: {exc}") from exc
 
+    crowd = is_crowded_investor_wave(
+        investor_posts, investor_upvotes, float(market["price_change_30d"] or 0.0)
+    )
+    chatter_label = (
+        "Crowded on WSB"
+        if crowd
+        else ("Early DD Spotted" if investor_posts >= 1 else "Quiet")
+    )
     print(
         f"  upserted {ticker}: demand={social.get('demand_strength')}, "
-        f"intent={social['demand_conviction']}, investor={investor_chatter}, "
-        f"α={alpha}, receipts={len(receipts)}"
+        f"intent={social['demand_conviction']}, investor={investor_chatter} "
+        f"(raw={investor_chatter_raw}, posts={investor_posts}, ups={investor_upvotes}, "
+        f"{chatter_label}), α={alpha}, receipts={len(receipts)}"
     )
     return signal_row
 
@@ -2005,7 +2210,13 @@ def main() -> int:
         only = QUICK_TEST_TICKERS
         print(f"Quick test batch: {', '.join(only)}")
     elif args.tickers:
-        only = [t.upper() for t in args.tickers]
+        # Accept `--tickers HAS ULTA` or `--tickers HAS,ULTA,SONO`.
+        only = [
+            part.strip().upper()
+            for raw in args.tickers
+            for part in str(raw).split(",")
+            if part.strip()
+        ]
     else:
         only = DEFAULT_TEST_TICKERS
         print(f"Test batch: {', '.join(only)}")
