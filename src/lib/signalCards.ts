@@ -20,15 +20,26 @@ export type SpectrumBand = "unpriced" | "catching-on" | "priced-in";
 
 export type SourcePill = "Reddit" | "TikTok" | "Instagram" | "Facebook" | "Trends";
 
+export type UnpricedGapTier = "wide" | "narrowing" | "priced-in";
+
 export interface SignalCardModel {
     ticker: string;
     company: string;
     sectorId: string;
     sectorLabel: string;
     currentPrice?: number;
+    /** Signed 30-day return as a percent (e.g. -4.1 for −4.1%). */
     priceChange30d: number;
     /** Baseline Buying Buzz from the full multi-platform blend. */
     buyingBuzz: number;
+    /**
+     * Disconnect between consumer buzz and what the market has already paid for.
+     * Higher = more unpriced opportunity.
+     */
+    unpricedGap: number;
+    unpricedGapTier: UnpricedGapTier;
+    unpricedGapLabel: string;
+    /** @deprecated Prefer unpricedGap for ranking; kept for spectrum tooling. */
     pricedInPct: number;
     band: SpectrumBand;
     bandLabel: string;
@@ -133,6 +144,57 @@ export function computeBuyingBuzz(
 
 function clampScore(value: number): number {
     return Math.min(100, Math.max(0, Math.round(value)));
+}
+
+/**
+ * Continuous Unpriced Gap (0–100).
+ * `priceChange30dPct` is the signed 30d return in percent points (e.g. -4.1).
+ * `crowdingScore` is finance-subreddit crowding (0–100).
+ */
+export function computeUnpricedGap(
+    buyingBuzz: number,
+    priceChange30dPct: number,
+    crowdingScore: number,
+): number {
+    return Math.max(
+        0,
+        Math.min(
+            100,
+            Math.round(buyingBuzz - priceChange30dPct * 1.8 - crowdingScore * 0.35),
+        ),
+    );
+}
+
+export function unpricedGapTier(gap: number): UnpricedGapTier {
+    if (gap >= 70) return "wide";
+    if (gap >= 35) return "narrowing";
+    return "priced-in";
+}
+
+export function unpricedGapLabel(tier: UnpricedGapTier): string {
+    switch (tier) {
+        case "wide":
+            return "Wide Gap";
+        case "narrowing":
+            return "Narrowing";
+        case "priced-in":
+            return "Priced In";
+    }
+}
+
+/** Pair a 30d percent move with a plain-English stock-price label. */
+export function priceMoveLabel(priceChange30dPct: number): string {
+    if (priceChange30dPct <= -5) return "Pullback";
+    if (priceChange30dPct < 5) return "Flat / Unmoved";
+    if (priceChange30dPct < 15) return "Climbing";
+    return "Already Rallied";
+}
+
+function gapBandFromUnpriced(gap: number): SpectrumBand {
+    const tier = unpricedGapTier(gap);
+    if (tier === "wide") return "unpriced";
+    if (tier === "narrowing") return "catching-on";
+    return "priced-in";
 }
 
 /** 0–100 contribution for one consumer channel from raw hit counts. */
@@ -265,6 +327,12 @@ export function projectCardForPlatforms(
         selected,
         card.buyingBuzz,
     );
+    const unpricedGap = computeUnpricedGap(
+        buyingBuzz,
+        card.priceChange30d,
+        card.investorChatterScore,
+    );
+    const gapTier = unpricedGapTier(unpricedGap);
     const pricedInPct = computePricedInPct(
         {
             parityScore: card.parityScore,
@@ -274,7 +342,7 @@ export function projectCardForPlatforms(
         },
         buyingBuzz,
     );
-    const band = spectrumBand(pricedInPct);
+    const band = gapBandFromUnpriced(unpricedGap);
     const channelReceipts = filterReceiptsForPlatforms(card.receipts, selected);
     const featuredReceipt =
         pickFeaturedReceipt(channelReceipts) ?? platformFallbackReceipt(selected);
@@ -282,6 +350,9 @@ export function projectCardForPlatforms(
     return {
         ...card,
         buyingBuzz,
+        unpricedGap,
+        unpricedGapTier: gapTier,
+        unpricedGapLabel: unpricedGapLabel(gapTier),
         pricedInPct,
         band,
         bandLabel: spectrumBandLabel(band),
@@ -334,7 +405,7 @@ export function buyingBuzzTierLabel(tier: BuyingBuzzTier): string {
         case "viral-surge":
             return "Viral Surge";
         case "rising-fast":
-            return "Rising Fast";
+            return "Strong Chatter";
         case "steady":
             return "Steady";
         case "quiet":
@@ -406,8 +477,13 @@ function isComplaintReceipt(receipt: SocialReceipt): boolean {
 
 export function mapStockToSignalCard(stock: Stock): SignalCardModel {
     const buyingBuzz = computeBuyingBuzz(stock);
+    const socialSources = stock.socialSources ?? emptySocialSources();
+    const priceChange30dPct = (stock.priceChange30d ?? 0) * 100;
+    const crowdingScore = stock.investorChatterScore ?? 0;
+    const unpricedGap = computeUnpricedGap(buyingBuzz, priceChange30dPct, crowdingScore);
+    const gapTier = unpricedGapTier(unpricedGap);
     const pricedInPct = computePricedInPct(stock, buyingBuzz);
-    const band = spectrumBand(pricedInPct);
+    const band = gapBandFromUnpriced(unpricedGap);
     const receipts = (stock.socialReceipts ?? [])
         .map((r) => ({
             ...r,
@@ -423,8 +499,6 @@ export function mapStockToSignalCard(stock: Stock): SignalCardModel {
                 isValidPlatformReceipt(r),
         );
     const sectorLabel = sectors.find((s) => s.id === stock.sectorId)?.name ?? "Consumer";
-    const socialSources = stock.socialSources ?? emptySocialSources();
-    const priceChange30dPct = (stock.priceChange30d ?? 0) * 100;
     const chatterLevel = investorChatterLevelFromActivity({
         posts: socialSources.investor_subs ?? 0,
         upvotes: socialSources.investor_upvotes ?? 0,
@@ -439,6 +513,9 @@ export function mapStockToSignalCard(stock: Stock): SignalCardModel {
         currentPrice: stock.currentPrice,
         priceChange30d: priceChange30dPct,
         buyingBuzz,
+        unpricedGap,
+        unpricedGapTier: gapTier,
+        unpricedGapLabel: unpricedGapLabel(gapTier),
         pricedInPct,
         band,
         bandLabel: spectrumBandLabel(band),
@@ -449,7 +526,7 @@ export function mapStockToSignalCard(stock: Stock): SignalCardModel {
         sharePath: `/check/${stock.ticker}`,
         sourcePills: buildSourcePills(socialSources),
         socialSources,
-        investorChatterScore: stock.investorChatterScore ?? 0,
+        investorChatterScore: crowdingScore,
         investorChatterLevel: chatterLevel,
         investorChatterLabel: investorChatterLabel(chatterLevel),
         marketCapTier: stock.marketCapTier ?? "Mid-Cap",
@@ -504,14 +581,14 @@ export function filterAndSortCards(
     next = [...next].sort((a, b) => {
         switch (opts.sort) {
             case "highest-buzz":
-                return b.buyingBuzz - a.buyingBuzz;
+                return b.buyingBuzz - a.buyingBuzz || a.ticker.localeCompare(b.ticker);
             case "biggest-drop":
-                return a.priceChange30d - b.priceChange30d;
+                return a.priceChange30d - b.priceChange30d || a.ticker.localeCompare(b.ticker);
             case "biggest-rally":
-                return b.priceChange30d - a.priceChange30d;
+                return b.priceChange30d - a.priceChange30d || a.ticker.localeCompare(b.ticker);
             case "most-unpriced":
             default:
-                return a.pricedInPct - b.pricedInPct;
+                return b.unpricedGap - a.unpricedGap || a.ticker.localeCompare(b.ticker);
         }
     });
 

@@ -14,8 +14,10 @@ import {
     buyingBuzzTierHint,
     buyingBuzzTierLabel,
     mapStockToSignalCard,
+    priceMoveLabel,
 } from "@/src/lib/signalCards";
 import type { Stock } from "@/src/types/stock";
+import { cx } from "@/utils/cx";
 
 interface CheckTickerPageProps {
     ticker: string;
@@ -95,6 +97,15 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
     const showSkeleton = (isLoading || lookupBusy) && !card;
     const totalBrands = liveTickerCount > 0 ? liveTickerCount : stocks.filter((s) => s.isLive).length;
     const buzzTooltip = buyingBuzzTooltip(totalBrands || 65);
+    const moveLabel = card
+        ? `${card.priceChange30d >= 0 ? "+" : ""}${card.priceChange30d.toFixed(1)}%`
+        : "";
+    const moveTone =
+        card && card.priceChange30d < 0
+            ? "text-red-700"
+            : card && card.priceChange30d > 0
+              ? "text-emerald-700"
+              : "text-slate-900";
 
     // Uncached direct URLs (/check/W) — resolve via on-demand lookup then refresh.
     useEffect(() => {
@@ -187,75 +198,104 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                             <SignalCard card={card} totalBrands={totalBrands || 65} />
                         </div>
 
-                        <section className="mx-auto mt-4 max-w-md space-y-3">
-                            <div className="rounded-xl bg-white px-4 py-3 ring-1 ring-slate-200">
-                                <p className="text-sm font-semibold text-slate-900">
-                                    {card.bandLabel} · {card.pricedInPct}% priced in
-                                </p>
-                                <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                                    Spectrum score from consumer buzz versus the 30-day move and
-                                    finance-subreddit crowding.
-                                </p>
-                            </div>
-                            {buzzTier && (
-                                <div className="rounded-xl bg-white px-4 py-3 ring-1 ring-slate-200">
-                                    <p className="text-sm font-semibold text-slate-900">
-                                        Buying Buzz · {card.buyingBuzz}/100 ·{" "}
-                                        {buyingBuzzTierLabel(buzzTier)}
+                        <section className="mx-auto mt-6 max-w-md rounded-2xl border border-slate-200 bg-white p-5">
+                            <h2 className="text-lg font-semibold text-slate-900">Behind the Gap</h2>
+                            <p className="mt-1 text-sm leading-relaxed text-slate-600">
+                                Unpriced Gap blends Buying Buzz against the 30-day stock move and
+                                finance-sub crowding so you can see what the market has — and hasn&apos;t —
+                                paid for yet.
+                            </p>
+
+                            <div className="mt-5 space-y-3">
+                                <div className="rounded-xl bg-slate-50 px-4 py-3 ring-1 ring-slate-200/80">
+                                    <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+                                        Buying Buzz
                                     </p>
-                                    <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                                        {buyingBuzzTierHint(buzzTier)}. {buzzTooltip}
+                                    <p className="mt-1 text-xl font-bold text-slate-900">
+                                        {card.buyingBuzz}
+                                        <span className="text-sm font-semibold text-slate-500">
+                                            /100
+                                        </span>
+                                        {buzzTier && (
+                                            <span className="ml-2 text-sm font-semibold text-slate-700">
+                                                · {buyingBuzzTierLabel(buzzTier)}
+                                            </span>
+                                        )}
+                                    </p>
+                                    {buzzTier && (
+                                        <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                                            {buyingBuzzTierHint(buzzTier)}. {buzzTooltip}
+                                        </p>
+                                    )}
+                                </div>
+
+                                <div className="rounded-xl bg-slate-50 px-4 py-3 ring-1 ring-slate-200/80">
+                                    <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+                                        30d Stock Move
+                                    </p>
+                                    <p className={cx("mt-1 text-xl font-bold", moveTone)}>
+                                        {moveLabel}
+                                        <span className="ml-2 text-sm font-semibold text-slate-700">
+                                            · {priceMoveLabel(card.priceChange30d)}
+                                        </span>
                                     </p>
                                 </div>
-                            )}
-                        </section>
 
-                        <section className="mt-10 rounded-2xl bg-white p-5 ring-1 ring-slate-200">
-                            <h2 className="text-lg font-semibold text-slate-900">Where the buzz is</h2>
-                            <p className="mt-1 text-sm text-slate-600">
-                                Consumer platforms feed Buying Buzz; finance subs feed Priced In.
-                            </p>
-                            <div className="mt-4 flex flex-wrap gap-1.5">
-                                {(
-                                    [
-                                        { id: "Reddit", count: card.socialSources.reddit },
-                                        { id: "TikTok", count: card.socialSources.tiktok },
-                                        { id: "Instagram", count: card.socialSources.instagram },
-                                        { id: "Facebook", count: card.socialSources.facebook },
-                                        {
-                                            id: "Google Search",
-                                            count: card.socialSources.trends ?? 0,
-                                        },
-                                    ] as const
-                                )
-                                    .filter((row) => row.count > 0)
-                                    .map((row) => (
-                                        <span
-                                            key={row.id}
-                                            className="rounded-md bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700 ring-1 ring-slate-200"
-                                        >
-                                            {row.id} · {row.count}
-                                        </span>
-                                    ))}
-                                {[
-                                    card.socialSources.reddit,
-                                    card.socialSources.tiktok,
-                                    card.socialSources.instagram,
-                                    card.socialSources.facebook,
-                                    card.socialSources.trends ?? 0,
-                                ].every((n) => n <= 0) && (
-                                    <span className="text-sm text-slate-600">
-                                        No consumer platform hits yet.
-                                    </span>
-                                )}
+                                <div className="rounded-xl bg-slate-50 px-4 py-3 ring-1 ring-slate-200/80">
+                                    <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+                                        Where the Buzz Is
+                                    </p>
+                                    <div className="mt-2 flex flex-wrap gap-1.5">
+                                        {(
+                                            [
+                                                { id: "Reddit", count: card.socialSources.reddit },
+                                                { id: "TikTok", count: card.socialSources.tiktok },
+                                                {
+                                                    id: "Instagram",
+                                                    count: card.socialSources.instagram,
+                                                },
+                                                {
+                                                    id: "Facebook",
+                                                    count: card.socialSources.facebook,
+                                                },
+                                                {
+                                                    id: "Google Search",
+                                                    count: card.socialSources.trends ?? 0,
+                                                },
+                                            ] as const
+                                        )
+                                            .filter((row) => row.count > 0)
+                                            .map((row) => (
+                                                <span
+                                                    key={row.id}
+                                                    className="rounded-md bg-white px-2 py-1 text-xs font-semibold text-slate-700 ring-1 ring-slate-200"
+                                                >
+                                                    {row.id} · {row.count}
+                                                </span>
+                                            ))}
+                                        {[
+                                            card.socialSources.reddit,
+                                            card.socialSources.tiktok,
+                                            card.socialSources.instagram,
+                                            card.socialSources.facebook,
+                                            card.socialSources.trends ?? 0,
+                                        ].every((n) => n <= 0) && (
+                                            <span className="text-sm text-slate-600">
+                                                No consumer platform hits yet.
+                                            </span>
+                                        )}
+                                    </div>
+                                    <p className="mt-3 text-sm text-slate-700">
+                                        <span className="font-semibold text-slate-900">
+                                            Investor Chatter:
+                                        </span>{" "}
+                                        {card.investorChatterLabel}
+                                        {card.socialSources.investor_subs > 0
+                                            ? ` · ${card.socialSources.investor_subs} finance-sub posts (14d)`
+                                            : " · finance subs quiet"}
+                                    </p>
+                                </div>
                             </div>
-                            <p className="mt-3 text-sm text-slate-700">
-                                <span className="font-semibold text-slate-900">Investor Chatter:</span>{" "}
-                                {card.investorChatterLabel}
-                                {card.socialSources.investor_subs > 0
-                                    ? ` · ${card.socialSources.investor_subs} finance-sub posts (14d)`
-                                    : " · finance subs quiet"}
-                            </p>
                         </section>
 
                         <ConsumerBuzzFeed ticker={card.ticker} receipts={card.receipts} />

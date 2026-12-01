@@ -31,7 +31,7 @@ export function BrandSearch({ cards, className }: BrandSearchProps) {
     const results = useMemo(() => {
         const q = trimmed.toLowerCase();
         if (!q) {
-            return [...cards].sort((a, b) => a.pricedInPct - b.pricedInPct).slice(0, 5);
+            return [...cards].sort((a, b) => b.unpricedGap - a.unpricedGap).slice(0, 5);
         }
         return cards
             .filter(
@@ -218,7 +218,7 @@ export function BrandSearch({ cards, className }: BrandSearchProps) {
                                                 <span className="block truncate text-xs text-slate-600">
                                                     {keywordHit
                                                         ? `Matches “${keywordHit}”`
-                                                        : `${card.bandLabel} · ${card.pricedInPct}% priced in`}
+                                                        : `Unpriced Gap ${card.unpricedGap}/100 · ${card.unpricedGapLabel}`}
                                                 </span>
                                             </span>
                                         </button>

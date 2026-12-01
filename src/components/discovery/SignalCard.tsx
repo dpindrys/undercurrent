@@ -4,23 +4,28 @@ import Link from "next/link";
 import { useState, type MouseEvent } from "react";
 import { Share04 } from "@untitledui/icons";
 import { CompanyLogo } from "@/src/components/discovery/CompanyLogo";
-import {
-    buyingBuzzTooltip,
-    buyingBuzzTier,
-    buyingBuzzTierHint,
-    buyingBuzzTierLabel,
-    type SignalCardModel,
-} from "@/src/lib/signalCards";
+import type { SignalCardModel, UnpricedGapTier } from "@/src/lib/signalCards";
 import { cx } from "@/utils/cx";
 
-function bandAccent(band: SignalCardModel["band"]) {
-    switch (band) {
-        case "unpriced":
+function gapAccent(tier: UnpricedGapTier) {
+    switch (tier) {
+        case "wide":
             return "border-t-emerald-500";
-        case "catching-on":
+        case "narrowing":
             return "border-t-amber-500";
         case "priced-in":
             return "border-t-rose-500";
+    }
+}
+
+function gapBadgeClass(tier: UnpricedGapTier) {
+    switch (tier) {
+        case "wide":
+            return "bg-emerald-100 text-emerald-800 ring-emerald-200";
+        case "narrowing":
+            return "bg-amber-100 text-amber-900 ring-amber-200";
+        case "priced-in":
+            return "bg-rose-100 text-rose-800 ring-rose-200";
     }
 }
 
@@ -37,7 +42,7 @@ interface SignalCardProps {
     href?: string;
     showShare?: boolean;
     className?: string;
-    /** Live universe size for the Buying Buzz tooltip. */
+    /** Kept for call-site compatibility; homepage cards no longer surface Buying Buzz. */
     totalBrands?: number;
 }
 
@@ -46,18 +51,11 @@ export function SignalCard({
     href,
     showShare = true,
     className,
-    totalBrands = 65,
 }: SignalCardProps) {
-    const accentClass = bandAccent(card.band);
-    const buzzTier = buyingBuzzTier(card.buyingBuzz);
-    const buzzTierLabel = buyingBuzzTierLabel(buzzTier);
-    const buzzTierHint = buyingBuzzTierHint(buzzTier);
-    const buzzTooltip = buyingBuzzTooltip(totalBrands);
+    const accentClass = gapAccent(card.unpricedGapTier);
     const [copied, setCopied] = useState(false);
     const priceLabel =
         typeof card.currentPrice === "number" ? `$${card.currentPrice.toFixed(2)}` : "—";
-    const moveLabel = `${card.priceChange30d >= 0 ? "+" : ""}${card.priceChange30d.toFixed(1)}%`;
-    const movePositive = card.priceChange30d >= 0;
 
     async function handleShare(event: MouseEvent) {
         event.preventDefault();
@@ -74,7 +72,7 @@ export function SignalCard({
 
     const body = (
         <article
-            title={`${card.bandLabel} · ${card.pricedInPct}% priced in`}
+            title={`Unpriced Gap ${card.unpricedGap}/100 · ${card.unpricedGapLabel}`}
             className={cx(
                 "flex aspect-[4/5] h-full flex-col overflow-hidden rounded-2xl border border-slate-200 border-t-4 bg-white p-5 shadow-sm transition hover:shadow-md",
                 accentClass,
@@ -90,7 +88,9 @@ export function SignalCard({
                 />
                 <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                        <span className="text-base font-bold tracking-tight text-slate-900">{card.ticker}</span>
+                        <span className="text-base font-bold tracking-tight text-slate-900">
+                            {card.ticker}
+                        </span>
                         <span className="truncate text-sm text-slate-600">{card.company}</span>
                     </div>
                     <p className="mt-1 text-sm font-semibold text-slate-900">{priceLabel}</p>
@@ -101,43 +101,29 @@ export function SignalCard({
                 {card.editorialSummary}
             </p>
 
-            <div className="mt-4 grid shrink-0 grid-cols-2 gap-2">
-                <div
-                    className="rounded-xl bg-white/80 px-3 py-2.5 ring-1 ring-slate-200/80"
-                    title={buzzTooltip}
-                >
-                    <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
-                        Buying Buzz
+            <div className="mt-4 shrink-0 rounded-xl border border-slate-200 bg-white px-4 py-3.5">
+                <p className="text-xs font-semibold tracking-[0.14em] text-slate-500 uppercase">
+                    Unpriced Gap
+                </p>
+                <div className="mt-2 flex flex-wrap items-center gap-2.5">
+                    <p className="text-3xl font-bold tracking-tight text-slate-950">
+                        {card.unpricedGap}
+                        <span className="text-base font-semibold text-slate-500">/100</span>
                     </p>
-                    <p className="mt-1 text-lg font-bold text-slate-900">
-                        {card.buyingBuzz}
-                        <span className="text-sm font-semibold text-slate-500">/100</span>
-                    </p>
-                    <p
-                        className="mt-0.5 text-[11px] font-semibold text-slate-700"
-                        title={`${buzzTierLabel}: ${buzzTierHint}. ${buzzTooltip}`}
-                    >
-                        {buzzTierLabel}
-                    </p>
-                </div>
-                <div className="rounded-xl bg-white/80 px-3 py-2.5 ring-1 ring-slate-200/80">
-                    <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
-                        30d Stock Move
-                    </p>
-                    <p
+                    <span
                         className={cx(
-                            "mt-1 text-lg font-bold",
-                            movePositive ? "text-emerald-700" : "text-red-700",
+                            "inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1",
+                            gapBadgeClass(card.unpricedGapTier),
                         )}
                     >
-                        {moveLabel}
-                    </p>
+                        {card.unpricedGapLabel}
+                    </span>
                 </div>
             </div>
 
             <div className="mt-4 min-h-0 flex-1 overflow-hidden">
                 {card.featuredReceipt ? (
-                    <blockquote className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl bg-white/80 px-3 py-2.5 ring-1 ring-slate-200/70">
+                    <blockquote className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl bg-white px-3 py-2.5 ring-1 ring-slate-200/70">
                         <p className="shrink-0 text-xs font-semibold text-slate-600">
                             {card.featuredReceipt.source}
                         </p>
@@ -149,13 +135,13 @@ export function SignalCard({
                         </p>
                     </blockquote>
                 ) : (
-                    <div className="rounded-xl bg-white/70 px-3 py-2.5 text-sm text-slate-600 ring-1 ring-slate-200/60">
+                    <div className="rounded-xl bg-white px-3 py-2.5 text-sm text-slate-600 ring-1 ring-slate-200/60">
                         No live consumer receipt for this signal date yet.
                     </div>
                 )}
             </div>
 
-            <footer className="relative z-10 mt-auto flex shrink-0 items-center justify-between gap-2 border-t border-slate-200/80 bg-white/90 pt-3 backdrop-blur-[2px]">
+            <footer className="relative z-10 mt-auto flex shrink-0 items-center justify-between gap-2 border-t border-slate-200/80 bg-white pt-3">
                 <span className="truncate text-xs font-medium text-slate-600">
                     undercurrent.app{card.sharePath}
                 </span>
