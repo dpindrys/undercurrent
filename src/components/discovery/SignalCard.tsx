@@ -5,7 +5,7 @@ import { useState, type MouseEvent } from "react";
 import { Share04 } from "@untitledui/icons";
 import { CompanyLogo } from "@/src/components/discovery/CompanyLogo";
 import {
-    BUYING_BUZZ_TOOLTIP,
+    buyingBuzzTooltip,
     buyingBuzzTier,
     buyingBuzzTierHint,
     buyingBuzzTierLabel,
@@ -37,13 +37,22 @@ interface SignalCardProps {
     href?: string;
     showShare?: boolean;
     className?: string;
+    /** Live universe size for the Buying Buzz tooltip. */
+    totalBrands?: number;
 }
 
-export function SignalCard({ card, href, showShare = true, className }: SignalCardProps) {
+export function SignalCard({
+    card,
+    href,
+    showShare = true,
+    className,
+    totalBrands = 65,
+}: SignalCardProps) {
     const bandClass = bandStyles(card.band);
     const buzzTier = buyingBuzzTier(card.buyingBuzz);
     const buzzTierLabel = buyingBuzzTierLabel(buzzTier);
     const buzzTierHint = buyingBuzzTierHint(buzzTier);
+    const buzzTooltip = buyingBuzzTooltip(totalBrands);
     const [copied, setCopied] = useState(false);
     const priceLabel =
         typeof card.currentPrice === "number" ? `$${card.currentPrice.toFixed(2)}` : "—";
@@ -95,7 +104,7 @@ export function SignalCard({ card, href, showShare = true, className }: SignalCa
             <div className="mt-4 grid shrink-0 grid-cols-2 gap-2">
                 <div
                     className="rounded-xl bg-white/80 px-3 py-2.5 ring-1 ring-slate-200/80"
-                    title={BUYING_BUZZ_TOOLTIP}
+                    title={buzzTooltip}
                 >
                     <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
                         Buying Buzz
@@ -106,7 +115,7 @@ export function SignalCard({ card, href, showShare = true, className }: SignalCa
                     </p>
                     <p
                         className="mt-0.5 text-[11px] font-semibold text-slate-700"
-                        title={`${buzzTierLabel}: ${buzzTierHint}. ${BUYING_BUZZ_TOOLTIP}`}
+                        title={`${buzzTierLabel}: ${buzzTierHint}. ${buzzTooltip}`}
                     >
                         {buzzTierLabel}
                     </p>

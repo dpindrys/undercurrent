@@ -75,6 +75,23 @@ export function buildSourcePills(sources: SocialSources | undefined | null): Sou
 const COMPLAINT_RE =
     /\b(issue|horrid|broken|fake|fakes|defect|customer service|refund|scam|lawsuit)\b/i;
 
+const BOILERPLATE_RE =
+    /wikipedia|wikimedia|welcome to\s+|official website|shop by departments|investor relations|stock price|yahoo finance/i;
+
+function isBoilerplateReceipt(receipt: SocialReceipt): boolean {
+    const blob = `${receipt.quote || ""}\n${receipt.url || ""}\n${receipt.source || ""}`;
+    return BOILERPLATE_RE.test(blob);
+}
+
+function isValidPlatformReceipt(receipt: SocialReceipt): boolean {
+    const source = (receipt.source || "").trim().toLowerCase();
+    const url = (receipt.url || "").toLowerCase();
+    if (source === "tiktok") return url.includes("tiktok.com");
+    if (source === "instagram") return url.includes("instagram.com");
+    if (source === "facebook") return url.includes("facebook.com");
+    return true;
+}
+
 export function computeBuyingBuzz(stock: Pick<Stock, "socialVelocity" | "scarcityIntent">): number {
     return Math.round(
         Math.min(100, Math.max(0, stock.socialVelocity * 0.6 + stock.scarcityIntent * 0.4)),
@@ -206,7 +223,7 @@ export function projectCardForPlatforms(
     if (selected.length === 0) {
         return {
             ...card,
-            featuredReceipt: card.receipts[0] ?? null,
+            featuredReceipt: pickFeaturedReceipt(card.receipts),
         };
     }
 
@@ -227,7 +244,7 @@ export function projectCardForPlatforms(
     const band = spectrumBand(pricedInPct);
     const channelReceipts = filterReceiptsForPlatforms(card.receipts, selected);
     const featuredReceipt =
-        channelReceipts[0] ?? platformFallbackReceipt(selected);
+        pickFeaturedReceipt(channelReceipts) ?? platformFallbackReceipt(selected);
 
     return {
         ...card,
@@ -306,8 +323,22 @@ export function buyingBuzzTierHint(tier: BuyingBuzzTier): string {
 }
 
 /** Shared plain-English explanation for Buying Buzz (0–100). */
-export const BUYING_BUZZ_TOOLTIP =
-    "Combines 14-day Reddit & social mention acceleration with active buying intent relative to all 53 tracked brands.";
+export function buyingBuzzTooltip(totalBrands: number): string {
+    const n = Number.isFinite(totalBrands) && totalBrands > 0 ? Math.round(totalBrands) : 65;
+    return `Combines 14-day Reddit & social mention acceleration with active buying intent relative to all ${n} tracked brands.`;
+}
+
+/** @deprecated Prefer buyingBuzzTooltip(totalBrands) for the live universe size. */
+export const BUYING_BUZZ_TOOLTIP = buyingBuzzTooltip(65);
+
+function pickFeaturedReceipt(receipts: SocialReceipt[]): SocialReceipt | null {
+    if (receipts.length === 0) return null;
+    const reddit = receipts.find((receipt) => {
+        const source = (receipt.source || "").trim().toLowerCase();
+        return source === "reddit" || source.startsWith("r/");
+    });
+    return reddit ?? receipts[0] ?? null;
+}
 
 /** Punchy 14–18 word card summary — short enough to avoid mid-word truncation. */
 export function buildEditorialSummary(
@@ -354,7 +385,9 @@ export function mapStockToSignalCard(stock: Stock): SignalCardModel {
             (r) =>
                 (r.quote.length > 0 || r.source.length > 0) &&
                 !isComplaintReceipt(r) &&
-                !isInvestorBuzzReceipt(r),
+                !isInvestorBuzzReceipt(r) &&
+                !isBoilerplateReceipt(r) &&
+                isValidPlatformReceipt(r),
         );
     const sectorLabel = sectors.find((s) => s.id === stock.sectorId)?.name ?? "Consumer";
     const socialSources = stock.socialSources ?? emptySocialSources();
@@ -377,7 +410,7 @@ export function mapStockToSignalCard(stock: Stock): SignalCardModel {
         band,
         bandLabel: spectrumBandLabel(band),
         editorialSummary: buildEditorialSummary(stock, buyingBuzz),
-        featuredReceipt: receipts[0] ?? null,
+        featuredReceipt: pickFeaturedReceipt(receipts),
         receipts,
         keywords: stock.keywords ?? [],
         sharePath: `/check/${stock.ticker}`,

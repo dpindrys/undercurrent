@@ -111,16 +111,31 @@ async function fetchReceiptsForDates(
     signalDates: string[],
 ): Promise<LiveReceiptRow[]> {
     if (signalDates.length === 0) return [];
-    const { data, error } = await client
-        .from("receipts")
-        .select("*")
-        .in("signal_date", signalDates);
+    // PostgREST defaults to max 1000 rows — page so every ticker keeps its receipts.
+    const pageSize = 1000;
+    const all: LiveReceiptRow[] = [];
+    let from = 0;
+    for (;;) {
+        const { data, error } = await client
+            .from("receipts")
+            .select("*")
+            .in("signal_date", signalDates)
+            .order("signal_date", { ascending: false })
+            .range(from, from + pageSize - 1);
 
-    if (error) {
-        console.error("receipts select(*) failed", error);
-        throw new Error(supabaseErrorMessage(error, "Failed to load receipts"));
+        if (error) {
+            console.error("receipts select(*) failed", error);
+            throw new Error(supabaseErrorMessage(error, "Failed to load receipts"));
+        }
+
+        const rows = (data ?? []) as LiveReceiptRow[];
+        all.push(...rows);
+        if (rows.length < pageSize) break;
+        from += pageSize;
+        // Safety cap (~10k receipts) so a bad loop can't hang the homepage.
+        if (from >= 10_000) break;
     }
-    return (data ?? []) as LiveReceiptRow[];
+    return all;
 }
 
 export function useSocialSignals(sectorId: SectorFilterId = "all"): UseSocialSignalsResult {

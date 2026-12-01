@@ -120,7 +120,12 @@ export function DiscoveryPage() {
                     ) : (
                         <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
                             {visible.map((card) => (
-                                <SignalCard key={card.ticker} card={card} href={card.sharePath} />
+                                <SignalCard
+                                    key={card.ticker}
+                                    card={card}
+                                    href={card.sharePath}
+                                    totalBrands={brandCount || liveTickerCount || 65}
+                                />
                             ))}
                         </div>
                     )}

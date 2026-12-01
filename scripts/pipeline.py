@@ -109,6 +109,22 @@ HEURISTIC_COMPLAINT_PATTERNS = [
 INVESTOR_CROWD_POSTS = 12
 INVESTOR_CROWD_UPVOTES = 1500
 INVESTOR_CROWD_PRICE_PCT = 0.08
+# Corporate / encyclopedia noise that must never land in Real Consumer Proof.
+BOILERPLATE_PATTERNS = [
+    r"wikipedia",
+    r"wikimedia",
+    r"welcome to\s+",
+    r"official website",
+    r"shop by departments",
+    r"investor relations",
+    r"stock price",
+    r"yahoo finance",
+]
+PLATFORM_HOST_SUFFIX = {
+    "TikTok": "tiktok.com",
+    "Instagram": "instagram.com",
+    "Facebook": "facebook.com",
+}
 MASSIVE_BASE = "https://api.massive.com"
 SERPAPI_BASE = "https://serpapi.com/search.json"
 # Investor / meta-chatter subs — scored separately from niche consumer demand.
@@ -906,6 +922,30 @@ def _platform_label(site: str) -> str:
     return site
 
 
+def url_host(url: str) -> str:
+    try:
+        return (urlparse(url).netloc or "").lower()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def social_url_matches_platform(url: str, platform: str) -> bool:
+    """Strict host check so DDGS Wikipedia/retailer fallbacks never count as TikTok/IG/FB."""
+    suffix = PLATFORM_HOST_SUFFIX.get(platform)
+    if not suffix:
+        return True
+    host = url_host(url)
+    if not host:
+        return False
+    # Accept tiktok.com and www.tiktok.com / m.tiktok.com, etc.
+    return host == suffix or host.endswith("." + suffix)
+
+
+def is_boilerplate_receipt(quote: str, url: str | None = None) -> bool:
+    blob = f"{quote or ''}\n{url or ''}".lower()
+    return any(re.search(pat, blob) for pat in BOILERPLATE_PATTERNS)
+
+
 def _social_hit_row(
     *,
     keyword: str,
@@ -914,9 +954,15 @@ def _social_hit_row(
     title: str,
     snippet: str,
     rank: int,
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     label = _platform_label(site)
     quote = (title or snippet).strip()
+    if not link or not quote:
+        return None
+    if is_boilerplate_receipt(quote, link):
+        return None
+    if label in PLATFORM_HOST_SUFFIX and not social_url_matches_platform(link, label):
+        return None
     return {
         "quote_text": quote[:500],
         "url": link,
@@ -965,16 +1011,16 @@ def fetch_serpapi_site_hits(
         snippet = (row.get("snippet") or "").strip()
         if not link or not (title or snippet):
             continue
-        hits.append(
-            _social_hit_row(
-                keyword=keyword,
-                site=site,
-                link=link,
-                title=title,
-                snippet=snippet,
-                rank=int(row.get("position") or len(hits) + 1),
-            )
+        hit = _social_hit_row(
+            keyword=keyword,
+            site=site,
+            link=link,
+            title=title,
+            snippet=snippet,
+            rank=int(row.get("position") or len(hits) + 1),
         )
+        if hit:
+            hits.append(hit)
     return hits
 
 
@@ -1024,16 +1070,16 @@ def fetch_ddgs_site_hits(keyword: str, site: str) -> list[dict[str, Any]]:
         snippet = (row.get("body") or row.get("snippet") or "").strip()
         if not link or not (title or snippet):
             continue
-        hits.append(
-            _social_hit_row(
-                keyword=keyword,
-                site=site,
-                link=link,
-                title=title,
-                snippet=snippet,
-                rank=idx,
-            )
+        hit = _social_hit_row(
+            keyword=keyword,
+            site=site,
+            link=link,
+            title=title,
+            snippet=snippet,
+            rank=idx,
         )
+        if hit:
+            hits.append(hit)
     return hits
 
 
@@ -1141,13 +1187,19 @@ def _clip_receipt_quote(text: str) -> str:
 
 
 def heuristic_reject_reason(post: dict[str, Any], keywords: list[str]) -> str | None:
-    """Fast non-LLM reject: drop missing quotes, CS complaints, and spam."""
+    """Fast non-LLM reject: drop missing quotes, CS complaints, spam, and corporate boilerplate."""
     del keywords  # kept for call-site compatibility
     quote = (post.get("quote_text") or "").strip()
     body = (post.get("body") or quote).strip()
-    blob = f"{quote}\n{body}".lower()
-    if not quote or not post.get("url"):
+    url = str(post.get("url") or "")
+    blob = f"{quote}\n{body}\n{url}".lower()
+    if not quote or not url:
         return "missing quote/url"
+    if is_boilerplate_receipt(quote, url):
+        return "wikipedia/corporate boilerplate"
+    platform = consumer_platform_label(post)
+    if platform in PLATFORM_HOST_SUFFIX and not social_url_matches_platform(url, platform):
+        return f"url host mismatch for {platform}"
     if any(re.search(pat, blob) for pat in HEURISTIC_COMPLAINT_PATTERNS):
         return "explicit customer-service complaint"
     if any(re.search(pat, blob) for pat in SPAM_PATTERNS):
@@ -1159,7 +1211,8 @@ def _enrich_consumer_receipt(post: dict[str, Any]) -> dict[str, Any] | None:
     """Normalize quote/source for a consumer receipt; None if too short / missing URL."""
     if post.get("signal_type") == "Investor Buzz" or is_finance_post(post):
         return None
-    if not post.get("url"):
+    url = str(post.get("url") or "").strip()
+    if not url:
         return None
     raw = (post.get("quote_text") or "").strip()
     if len(raw) < RECEIPT_HEURISTIC_MIN_CHARS:
@@ -1169,12 +1222,17 @@ def _enrich_consumer_receipt(post: dict[str, Any]) -> dict[str, Any] | None:
     quote = _clip_receipt_quote(raw)
     if len(quote) < RECEIPT_HEURISTIC_MIN_CHARS:
         return None
+    if is_boilerplate_receipt(quote, url):
+        return None
     blob = f"{quote}\n{(post.get('body') or '')}".lower()
     if any(re.search(pat, blob) for pat in HEURISTIC_COMPLAINT_PATTERNS):
         return None
     platform = consumer_platform_label(post)
+    if platform in PLATFORM_HOST_SUFFIX and not social_url_matches_platform(url, platform):
+        return None
     enriched = dict(post)
     enriched["quote_text"] = quote
+    enriched["url"] = url
     enriched["signal_type"] = (post.get("signal_type") or "Social Signal").strip() or "Social Signal"
     if platform in {"TikTok", "Instagram", "Facebook"}:
         enriched["source"] = platform

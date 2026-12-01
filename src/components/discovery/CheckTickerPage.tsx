@@ -8,7 +8,7 @@ import { DiscoveryTopBar } from "@/src/components/discovery/DiscoveryTopBar";
 import { SignalCard } from "@/src/components/discovery/SignalCard";
 import { stocksByTicker } from "@/src/data";
 import {
-    BUYING_BUZZ_TOOLTIP,
+    buyingBuzzTooltip,
     buyingBuzzTier,
     buyingBuzzTierHint,
     buyingBuzzTierLabel,
@@ -20,6 +20,10 @@ interface CheckTickerPageProps {
     ticker: string;
     /** Server-fetched live row from daily_signals + receipts (+ tickers). */
     initialStock: Stock | null;
+}
+
+function receiptCount(stock: Stock | null | undefined): number {
+    return stock?.socialReceipts?.length ?? 0;
 }
 
 function CheckTickerSkeleton({ ticker }: { ticker: string }) {
@@ -45,12 +49,23 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
     const upper = ticker.toUpperCase();
     const [email, setEmail] = useState("");
     const [submitted, setSubmitted] = useState(false);
-    const { stocks, isLoading } = useSocialSignals("all");
+    const { stocks, isLoading, liveTickerCount } = useSocialSignals("all");
 
     const liveStock = useMemo(() => {
         const fromHook = stocks.find((s) => s.ticker === upper && s.isLive) ?? null;
+        // Prefer the payload with more receipts — the homepage hook can truncate under
+        // PostgREST's default 1000-row cap, while SSR fetches this ticker directly.
+        if (fromHook && initialStock?.isLive) {
+            if (receiptCount(initialStock) > receiptCount(fromHook)) {
+                return {
+                    ...fromHook,
+                    socialReceipts: initialStock.socialReceipts,
+                    socialSources: initialStock.socialSources ?? fromHook.socialSources,
+                };
+            }
+            return fromHook;
+        }
         if (fromHook) return fromHook;
-        // SSR payload is already mapped from daily_signals + receipts.
         if (initialStock?.isLive) return initialStock;
         return null;
     }, [stocks, upper, initialStock]);
@@ -65,6 +80,8 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
     const card = useMemo(() => (stock ? mapStockToSignalCard(stock) : null), [stock]);
     const buzzTier = card ? buyingBuzzTier(card.buyingBuzz) : null;
     const showSkeleton = isLoading && !card;
+    const totalBrands = liveTickerCount > 0 ? liveTickerCount : stocks.filter((s) => s.isLive).length;
+    const buzzTooltip = buyingBuzzTooltip(totalBrands || 65);
 
     function handleAlert(event: FormEvent) {
         event.preventDefault();
@@ -99,7 +116,7 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                 ) : (
                     <>
                         <div className="mx-auto mt-8 max-w-md">
-                            <SignalCard card={card} />
+                            <SignalCard card={card} totalBrands={totalBrands || 65} />
                         </div>
 
                         <section className="mx-auto mt-4 max-w-md space-y-3">
@@ -119,7 +136,7 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
                                         {buyingBuzzTierLabel(buzzTier)}
                                     </p>
                                     <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                                        {buyingBuzzTierHint(buzzTier)}. {BUYING_BUZZ_TOOLTIP}
+                                        {buyingBuzzTierHint(buzzTier)}. {buzzTooltip}
                                     </p>
                                 </div>
                             )}

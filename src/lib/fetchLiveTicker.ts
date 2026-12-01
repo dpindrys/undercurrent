@@ -96,11 +96,13 @@ export async function fetchLiveTickerStock(ticker: string): Promise<Stock | null
         };
     }
 
-    const receiptsResult = await client
+    // Prefer exact signal_date match; if empty (race / wipe), fall back to newest ticker receipts.
+    let receiptsResult = await client
         .from("receipts")
         .select("*")
         .eq("ticker", upper)
         .eq("signal_date", signal.signal_date)
+        .order("id", { ascending: false })
         .limit(50);
 
     if (receiptsResult.error) {
@@ -112,5 +114,25 @@ export async function fetchLiveTickerStock(ticker: string): Promise<Stock | null
         );
     }
 
-    return mapLiveSignalToStock(signal, (receiptsResult.data ?? []) as LiveReceiptRow[]);
+    let receipts = (receiptsResult.data ?? []) as LiveReceiptRow[];
+    if (receipts.length === 0) {
+        const fallback = await client
+            .from("receipts")
+            .select("*")
+            .eq("ticker", upper)
+            .order("signal_date", { ascending: false })
+            .limit(50);
+        if (fallback.error) {
+            console.error(
+                "fetchLiveTickerStock receipts fallback error",
+                upper,
+                supabaseErrorMessage(fallback.error, "receipts fallback failed"),
+                fallback.error,
+            );
+        } else {
+            receipts = (fallback.data ?? []) as LiveReceiptRow[];
+        }
+    }
+
+    return mapLiveSignalToStock(signal, receipts);
 }
