@@ -303,17 +303,14 @@ export function CheckTickerPage({ ticker, initialStock }: CheckTickerPageProps) 
 
                             <div
                                 className={cx(
-                                    "relative mt-4 border-l-4 py-5 pr-5 pl-5 sm:pr-6 sm:pl-6",
+                                    "relative mt-4 py-5 pr-5 pl-5 sm:pr-6 sm:pl-6",
                                     unpricedGapPanelClass(card.unpricedGapTier),
                                 )}
                             >
-                                <p
+                                <div
                                     id="gap-score-heading"
-                                    className="text-xs font-semibold tracking-[0.16em] text-slate-600 uppercase"
+                                    className="grid grid-cols-2 gap-4 sm:gap-8"
                                 >
-                                    Is Wall Street late to this?
-                                </p>
-                                <div className="mt-4 grid grid-cols-2 gap-4 sm:gap-8">
                                     <div className="min-w-0">
                                         <p className="text-[11px] font-semibold tracking-[0.12em] text-slate-500 uppercase">
                                             Consumer buzz

@@ -268,16 +268,16 @@ export function unpricedGapAccentClass(tier: UnpricedGapTier): string {
     }
 }
 
-/** Shared surface for homepage + detail gap hero panels. */
+/** Shared surface tint for homepage + detail metric panels. */
 export function unpricedGapPanelClass(tier: UnpricedGapTier): string {
     switch (tier) {
         case "huge":
         case "wide":
-            return "border-emerald-500 bg-emerald-50/60";
+            return "bg-emerald-50/60";
         case "narrowing":
-            return "border-amber-500 bg-amber-50/50";
+            return "bg-amber-50/50";
         case "priced-in":
-            return "border-rose-500 bg-rose-50/50";
+            return "bg-rose-50/50";
     }
 }
 

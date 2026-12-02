@@ -90,14 +90,11 @@ export function SignalCard({
 
             <div
                 className={cx(
-                    "mt-4 shrink-0 border-l-4 px-4 py-3.5",
+                    "mt-4 shrink-0 px-4 py-3.5",
                     unpricedGapPanelClass(card.unpricedGapTier),
                 )}
             >
-                <p className="text-xs font-semibold tracking-[0.16em] text-slate-600 uppercase">
-                    Is Wall Street late to this?
-                </p>
-                <div className="mt-3 grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-3">
                     <div className="min-w-0">
                         <p className="text-[11px] font-semibold tracking-[0.12em] text-slate-500 uppercase">
                             Consumer buzz

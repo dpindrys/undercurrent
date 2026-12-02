@@ -80,7 +80,9 @@ export function DiscoveryPage() {
                         Is it priced in yet?
                     </p>
                     <h1 className="mt-5 overflow-visible py-1.5 font-serif text-3xl leading-[1.25] font-semibold text-slate-950 sm:text-4xl sm:leading-[1.22] md:text-[2.75rem] md:leading-[1.2]">
-                        Heard about a trend? Check if Wall Street has priced it in yet.
+                        Heard about a trend?
+                        <br />
+                        Check if Wall Street has already priced the buzz in.
                     </h1>
                     <p className="mt-4 text-base leading-relaxed text-slate-700 sm:text-lg">
                         Tracking real-world consumer buzz against 30-day stock moves across{" "}
