@@ -6,11 +6,16 @@ import { BrandSearch } from "@/src/components/discovery/BrandSearch";
 import { DiscoveryToolbar } from "@/src/components/discovery/DiscoveryToolbar";
 import { DiscoveryTopBar } from "@/src/components/discovery/DiscoveryTopBar";
 import { SignalCard } from "@/src/components/discovery/SignalCard";
+import { TodaysTopSignals } from "@/src/components/discovery/TodaysTopSignals";
+import { TrendingThemes } from "@/src/components/discovery/TrendingThemes";
+import { TREND_CLUSTERS_BY_ID, clusterTickerSet } from "@/src/data/trendClusters";
 import {
     filterAndSortCards,
     mapStockToSignalCard,
+    pickTodaysTopSignals,
     type DiscoveryFilterState,
     type SortMode,
+    type SpectrumFilter,
 } from "@/src/lib/signalCards";
 
 function formatIntradayTime(iso: string): string {
@@ -38,20 +43,35 @@ export function DiscoveryPage() {
         useSocialSignals("all");
     const [filters, setFilters] = useState<DiscoveryFilterState>(DEFAULT_FILTERS);
     const [sort, setSort] = useState<SortMode>("most-unpriced");
+    const [spectrum, setSpectrum] = useState<SpectrumFilter>("all");
+    const [trendClusterId, setTrendClusterId] = useState<string | null>(null);
 
     // Homepage only shows live pipeline tickers with a real share price (hide delisted EA, etc.).
     const liveStocks = useMemo(() => {
         const priced = (list: typeof stocks) =>
             list.filter(
-                (s) => typeof s.currentPrice === "number" && Number.isFinite(s.currentPrice) && s.currentPrice > 0,
+                (s) =>
+                    typeof s.currentPrice === "number" &&
+                    Number.isFinite(s.currentPrice) &&
+                    s.currentPrice > 0,
             );
         if (isLive) return priced(stocks.filter((s) => s.isLive));
         return priced(stocks);
     }, [stocks, isLive]);
     const cards = useMemo(() => liveStocks.map(mapStockToSignalCard), [liveStocks]);
+    const spotlights = useMemo(() => pickTodaysTopSignals(cards), [cards]);
+
+    const themeFiltered = useMemo(() => {
+        if (!trendClusterId) return cards;
+        const cluster = TREND_CLUSTERS_BY_ID[trendClusterId];
+        if (!cluster) return cards;
+        const tickers = clusterTickerSet(cluster);
+        return cards.filter((card) => tickers.has(card.ticker.toUpperCase()));
+    }, [cards, trendClusterId]);
+
     const visible = useMemo(
-        () => filterAndSortCards(cards, { spectrum: "all", filters, sort }),
-        [cards, filters, sort],
+        () => filterAndSortCards(themeFiltered, { spectrum, filters, sort }),
+        [themeFiltered, spectrum, filters, sort],
     );
     const brandCount = isLive ? liveTickerCount : cards.length;
 
@@ -102,12 +122,18 @@ export function DiscoveryPage() {
                 </section>
 
                 <section className="mt-10">
+                    {!isLoading && <TodaysTopSignals signals={spotlights} />}
+
                     <DiscoveryToolbar
                         sort={sort}
                         onSortChange={setSort}
                         filters={filters}
                         onFiltersChange={setFilters}
+                        spectrum={spectrum}
+                        onSpectrumChange={setSpectrum}
                     />
+
+                    <TrendingThemes activeId={trendClusterId} onChange={setTrendClusterId} />
 
                     {isLoading ? (
                         <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
@@ -120,8 +146,8 @@ export function DiscoveryPage() {
                         </div>
                     ) : visible.length === 0 ? (
                         <p className="mt-12 text-center text-sm font-medium text-slate-700">
-                            No brands match these filters. Open Filters and broaden sectors or company
-                            size.
+                            No brands match these filters. Open Filters, clear a theme, or broaden
+                            sectors.
                         </p>
                     ) : (
                         <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">

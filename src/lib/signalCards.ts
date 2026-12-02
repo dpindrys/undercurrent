@@ -16,7 +16,7 @@ import {
 import { sectors } from "@/src/data/sectors";
 import { resolveTickerDomain } from "@/src/data/tickerDomains";
 
-export type SpectrumBand = "unpriced" | "catching-on" | "priced-in";
+export type SpectrumBand = "unpriced" | "catching-on" | "priced-in" | "fading-buzz";
 
 export type SourcePill = "Reddit" | "TikTok" | "Instagram" | "Facebook" | "Trends";
 
@@ -39,6 +39,8 @@ export interface SignalCardModel {
     unpricedGap: number;
     unpricedGapTier: UnpricedGapTier;
     unpricedGapLabel: string;
+    /** True when consumer chatter is cooling while the stock is still elevated. */
+    fadingBuzz: boolean;
     /** @deprecated Prefer unpricedGap for ranking; kept for spectrum tooling. */
     pricedInPct: number;
     band: SpectrumBand;
@@ -334,7 +336,20 @@ export function priceMoveLabel(priceChange30dPct: number): string {
     return "Already Rallied";
 }
 
-function gapBandFromUnpriced(gap: number): SpectrumBand {
+/**
+ * Consumer chatter is cooling (or already soft) while the 30-day chart is still
+ * elevated — the inverse of Under the Radar.
+ */
+export function isFadingBuzz(buyingBuzz: number, priceChange30dPct: number): boolean {
+    return buyingBuzz < 48 && priceChange30dPct >= 8;
+}
+
+function gapBandFromUnpriced(
+    gap: number,
+    buyingBuzz: number,
+    priceChange30dPct: number,
+): SpectrumBand {
+    if (isFadingBuzz(buyingBuzz, priceChange30dPct)) return "fading-buzz";
     const tier = unpricedGapTier(gap);
     if (tier === "huge" || tier === "wide") return "unpriced";
     if (tier === "narrowing") return "catching-on";
@@ -486,7 +501,8 @@ export function projectCardForPlatforms(
         },
         buyingBuzz,
     );
-    const band = gapBandFromUnpriced(unpricedGap);
+    const band = gapBandFromUnpriced(unpricedGap, buyingBuzz, card.priceChange30d);
+    const fadingBuzz = isFadingBuzz(buyingBuzz, card.priceChange30d);
     const channelReceipts = filterReceiptsForPlatforms(card.receipts, selected);
     const featuredReceipt =
         pickFeaturedReceipt(channelReceipts) ?? platformFallbackReceipt(selected);
@@ -497,6 +513,7 @@ export function projectCardForPlatforms(
         unpricedGap,
         unpricedGapTier: gapTier,
         unpricedGapLabel: unpricedGapLabel(gapTier),
+        fadingBuzz,
         pricedInPct,
         band,
         bandLabel: spectrumBandLabel(band),
@@ -527,11 +544,13 @@ export function spectrumBand(pricedInPct: number): SpectrumBand {
 export function spectrumBandLabel(band: SpectrumBand): string {
     switch (band) {
         case "unpriced":
-            return "Unpriced Buzz";
+            return "Under the Radar";
         case "catching-on":
             return "Catching On";
         case "priced-in":
             return "Priced In";
+        case "fading-buzz":
+            return "Fading Buzz";
     }
 }
 
@@ -677,7 +696,8 @@ export function mapStockToSignalCard(stock: Stock): SignalCardModel {
     const unpricedGap = computeUnpricedGap(buyingBuzz, priceChange30dPct, crowdingScore);
     const gapTier = unpricedGapTier(unpricedGap);
     const pricedInPct = computePricedInPct(stock, buyingBuzz);
-    const band = gapBandFromUnpriced(unpricedGap);
+    const band = gapBandFromUnpriced(unpricedGap, buyingBuzz, priceChange30dPct);
+    const fadingBuzz = isFadingBuzz(buyingBuzz, priceChange30dPct);
     const receipts = (stock.socialReceipts ?? [])
         .map((r) => ({
             ...r,
@@ -710,6 +730,7 @@ export function mapStockToSignalCard(stock: Stock): SignalCardModel {
         unpricedGap,
         unpricedGapTier: gapTier,
         unpricedGapLabel: unpricedGapLabel(gapTier),
+        fadingBuzz,
         pricedInPct,
         band,
         bandLabel: spectrumBandLabel(band),
@@ -737,6 +758,97 @@ export interface DiscoveryFilterState {
     marketCaps: MarketCapTier[];
     platforms: PlatformFilterId[];
     quietOnWsb: boolean;
+}
+
+export type SpotlightKind = "buzz-surge" | "small-cap-radar" | "fading-brand";
+
+export interface SpotlightSignal {
+    kind: SpotlightKind;
+    title: string;
+    blurb: string;
+    card: SignalCardModel;
+}
+
+const SMALL_CAP_TIERS: MarketCapTier[] = ["Penny / Micro-Cap", "Small-Cap"];
+
+/**
+ * Pick today's three discovery spotlights from the live card universe.
+ * Uses buyingBuzz + lag as a 24h-surge proxy until day-over-day deltas ship.
+ */
+export function pickTodaysTopSignals(cards: SignalCardModel[]): SpotlightSignal[] {
+    if (cards.length === 0) return [];
+
+    const used = new Set<string>();
+    const take = (
+        kind: SpotlightKind,
+        title: string,
+        blurb: string,
+        rank: (pool: SignalCardModel[]) => SignalCardModel | null,
+    ): SpotlightSignal | null => {
+        const pool = cards.filter((card) => !used.has(card.ticker));
+        const card = rank(pool);
+        if (!card) return null;
+        used.add(card.ticker);
+        return { kind, title, blurb, card };
+    };
+
+    const buzzSurge = take(
+        "buzz-surge",
+        "Biggest 24h Buzz Surge",
+        "Highest consumer mention heat while the stock is still flat or lagging.",
+        (pool) => {
+            const lagging = pool.filter((card) => card.priceChange30d < 5);
+            const source = lagging.length > 0 ? lagging : pool;
+            return (
+                [...source].sort(
+                    (a, b) =>
+                        b.buyingBuzz - a.buyingBuzz ||
+                        b.unpricedGap - a.unpricedGap ||
+                        a.ticker.localeCompare(b.ticker),
+                )[0] ?? null
+            );
+        },
+    );
+
+    const smallCap = take(
+        "small-cap-radar",
+        "Small-Cap Under the Radar",
+        "Top small or micro-cap brand with accelerating consumer chatter.",
+        (pool) => {
+            const small = pool.filter((card) => SMALL_CAP_TIERS.includes(card.marketCapTier));
+            const source = small.length > 0 ? small : pool;
+            return (
+                [...source].sort(
+                    (a, b) =>
+                        b.unpricedGap - a.unpricedGap ||
+                        b.buyingBuzz - a.buyingBuzz ||
+                        a.ticker.localeCompare(b.ticker),
+                )[0] ?? null
+            );
+        },
+    );
+
+    const fading = take(
+        "fading-brand",
+        "Fading Brand / Bearish Shift",
+        "Cooling consumer chatter while the stock is still priced high.",
+        (pool) => {
+            const cooling = pool.filter(
+                (card) => card.fadingBuzz || (card.buyingBuzz < 52 && card.priceChange30d >= 5),
+            );
+            const source = cooling.length > 0 ? cooling : pool;
+            return (
+                [...source].sort(
+                    (a, b) =>
+                        b.priceChange30d - a.priceChange30d ||
+                        a.buyingBuzz - b.buyingBuzz ||
+                        a.ticker.localeCompare(b.ticker),
+                )[0] ?? null
+            );
+        },
+    );
+
+    return [buzzSurge, smallCap, fading].filter((row): row is SpotlightSignal => row != null);
 }
 
 export function filterAndSortCards(

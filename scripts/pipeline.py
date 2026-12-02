@@ -24,6 +24,7 @@ from postgrest.exceptions import APIError
 from supabase import Client, create_client
 
 ROOT = Path(__file__).resolve().parents[1]
+TREND_CLUSTERS_PATH = ROOT / "scripts" / "trend_clusters.json"
 DEFAULT_TEST_TICKERS = ["ELF", "CELH", "ONON", "CAVA", "DUOL", "ASTS", "RKLB", "DECK", "WING", "RBLX"]
 QUICK_TEST_TICKERS = ["DECK", "ELF", "ONON", "CAVA", "RBLX"]
 REDDIT_SLEEP_SEC = 0.4
@@ -2439,6 +2440,7 @@ def persist_ticker(client: Client, item: dict[str, Any]) -> dict[str, Any]:
         "news_summary": social.get("news_summary"),
         "social_video_score": int(social.get("social_video_score") or 0),
         "social_sources": social_sources,
+        "trend_cluster_ids": trend_cluster_ids_for_ticker(load_trend_clusters(), ticker),
         "updated_at": updated_at,
     }
 
@@ -2666,6 +2668,54 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+_TREND_CLUSTERS_CACHE: list[dict[str, Any]] | None = None
+
+
+def load_trend_clusters() -> list[dict[str, Any]]:
+    """Cultural Trend Clusters (Trend → Tickers) used by the discovery homepage."""
+    global _TREND_CLUSTERS_CACHE
+    if _TREND_CLUSTERS_CACHE is not None:
+        return _TREND_CLUSTERS_CACHE
+    if not TREND_CLUSTERS_PATH.exists():
+        print(f"WARNING: missing trend clusters at {TREND_CLUSTERS_PATH}")
+        _TREND_CLUSTERS_CACHE = []
+        return _TREND_CLUSTERS_CACHE
+    raw = json.loads(TREND_CLUSTERS_PATH.read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        raise SystemExit(f"trend_clusters.json must be a list, got {type(raw).__name__}")
+    _TREND_CLUSTERS_CACHE = raw
+    return _TREND_CLUSTERS_CACHE
+
+
+def summarize_trend_clusters(clusters: list[dict[str, Any]], tickers: list[dict[str, Any]]) -> None:
+    universe = {str(row.get("ticker") or "").upper() for row in tickers if row.get("ticker")}
+    print(f"Cultural Trend Clusters: {len(clusters)} theme(s)")
+    for cluster in clusters:
+        cid = str(cluster.get("id") or "?")
+        label = str(cluster.get("shortLabel") or cluster.get("label") or cid)
+        benefit = [str(t).upper() for t in (cluster.get("tickers") or [])]
+        harmed = [str(t).upper() for t in (cluster.get("harmedTickers") or [])]
+        known = [t for t in benefit + harmed if t in universe]
+        missing = [t for t in benefit + harmed if t and t not in universe]
+        print(
+            f"  · {label}: {len(known)} mapped"
+            + (f" · missing {', '.join(missing)}" if missing else "")
+        )
+
+
+def trend_cluster_ids_for_ticker(clusters: list[dict[str, Any]], ticker: str) -> list[str]:
+    upper = ticker.upper()
+    ids: list[str] = []
+    for cluster in clusters:
+        benefit = {str(t).upper() for t in (cluster.get("tickers") or [])}
+        harmed = {str(t).upper() for t in (cluster.get("harmedTickers") or [])}
+        if upper in benefit or upper in harmed:
+            cid = str(cluster.get("id") or "").strip()
+            if cid:
+                ids.append(cid)
+    return ids
+
+
 def main() -> int:
     args = parse_args()
     env = load_env()
@@ -2674,6 +2724,7 @@ def main() -> int:
     serpapi_key = env.get("SERPAPI_KEY")
     openai_key = env.get("OPENAI_API_KEY")
     anthropic_key = env.get("ANTHROPIC_API_KEY")
+    trend_clusters = load_trend_clusters()
 
     if args.all:
         only = None
@@ -2694,6 +2745,7 @@ def main() -> int:
 
     tickers = fetch_tickers(client, only)
     signal_date = date.today().isoformat()
+    summarize_trend_clusters(trend_clusters, tickers)
 
     if args.mode == "prices-only":
         return run_prices_only(client, tickers, signal_date, massive_key=massive_key)

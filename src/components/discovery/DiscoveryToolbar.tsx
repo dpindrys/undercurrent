@@ -3,7 +3,11 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { ChevronDown, FilterFunnel01 } from "@untitledui/icons";
 import { FILTER_SECTOR_PILLS } from "@/src/data/sectors";
-import type { DiscoveryFilterState, SortMode } from "@/src/lib/signalCards";
+import type {
+    DiscoveryFilterState,
+    SortMode,
+    SpectrumFilter,
+} from "@/src/lib/signalCards";
 import {
     MARKET_CAP_TIERS,
     PLATFORM_FILTERS,
@@ -13,9 +17,41 @@ import {
 } from "@/src/types/stock";
 import { cx } from "@/utils/cx";
 
+const SPECTRUM_OPTIONS: Array<{
+    id: SpectrumFilter;
+    label: string;
+    activeClass: string;
+    dotClass: string;
+}> = [
+    {
+        id: "unpriced",
+        label: "Under the Radar",
+        activeClass: "bg-emerald-100 text-emerald-800 ring-emerald-500",
+        dotClass: "bg-emerald-500",
+    },
+    {
+        id: "catching-on",
+        label: "Catching On",
+        activeClass: "bg-amber-100 text-amber-900 ring-amber-500",
+        dotClass: "bg-amber-500",
+    },
+    {
+        id: "priced-in",
+        label: "Priced In",
+        activeClass: "bg-rose-100 text-rose-700 ring-rose-500",
+        dotClass: "bg-rose-500",
+    },
+    {
+        id: "fading-buzz",
+        label: "Fading Buzz",
+        activeClass: "bg-slate-200 text-slate-800 ring-slate-500",
+        dotClass: "bg-slate-500",
+    },
+];
+
 const SORT_OPTIONS: Array<{ id: SortMode; label: string }> = [
     { id: "most-unpriced", label: "Most Unpriced First" },
-    { id: "highest-buzz", label: "Highest Buying Buzz" },
+    { id: "highest-buzz", label: "Most Social Buzz" },
     { id: "biggest-drop", label: "Biggest 30d Price Drop" },
     { id: "biggest-rally", label: "Biggest 30d Rally" },
 ];
@@ -46,6 +82,8 @@ interface DiscoveryToolbarProps {
     onSortChange: (value: SortMode) => void;
     filters: DiscoveryFilterState;
     onFiltersChange: (next: DiscoveryFilterState) => void;
+    spectrum: SpectrumFilter;
+    onSpectrumChange: (value: SpectrumFilter) => void;
 }
 
 function FilterPill({
@@ -94,6 +132,8 @@ export function DiscoveryToolbar({
     onSortChange,
     filters,
     onFiltersChange,
+    spectrum,
+    onSpectrumChange,
 }: DiscoveryToolbarProps) {
     const [open, setOpen] = useState(false);
 
@@ -163,27 +203,55 @@ export function DiscoveryToolbar({
                 <div className="min-w-0 w-full max-w-md shrink-0">
                     <p className="text-sm font-semibold text-slate-800">Priced-in spectrum</p>
                     <div
-                        className="mt-2 h-2.5 w-full rounded-full bg-gradient-to-r from-emerald-500 via-amber-400 to-rose-500"
+                        className="mt-2 h-2.5 w-full rounded-full bg-gradient-to-r from-emerald-500 via-amber-400 to-slate-500"
                         role="img"
-                        aria-label="Color spectrum from Under the Radar through Catching On to Priced In"
+                        aria-label="Color spectrum from Under the Radar through Catching On, Priced In, and Fading Buzz"
                     />
-                    <div className="mt-2 flex flex-wrap justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">
-                            <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-                            Under the Radar
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900">
-                            <span className="size-1.5 rounded-full bg-amber-500" aria-hidden="true" />
-                            Catching On
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-700">
-                            <span className="size-1.5 rounded-full bg-rose-500" aria-hidden="true" />
-                            Priced In
-                        </span>
+                    <div className="mt-2 flex flex-wrap gap-2" role="listbox" aria-label="Spectrum filters">
+                        <button
+                            type="button"
+                            role="option"
+                            aria-selected={spectrum === "all"}
+                            onClick={() => onSpectrumChange("all")}
+                            className={cx(
+                                "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 transition",
+                                spectrum === "all"
+                                    ? "bg-slate-900 text-white ring-slate-900"
+                                    : "bg-white text-slate-600 ring-slate-200 hover:text-slate-800",
+                            )}
+                        >
+                            All
+                        </button>
+                        {SPECTRUM_OPTIONS.map((option) => {
+                            const active = spectrum === option.id;
+                            return (
+                                <button
+                                    key={option.id}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={active}
+                                    onClick={() =>
+                                        onSpectrumChange(active ? "all" : option.id)
+                                    }
+                                    className={cx(
+                                        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 transition",
+                                        active
+                                            ? option.activeClass
+                                            : "bg-white text-slate-600 ring-slate-200 hover:text-slate-800",
+                                    )}
+                                >
+                                    <span
+                                        className={cx("size-1.5 rounded-full", option.dotClass)}
+                                        aria-hidden="true"
+                                    />
+                                    {option.label}
+                                </button>
+                            );
+                        })}
                     </div>
                     <p className="mt-3 text-sm leading-relaxed text-slate-500">
-                        Measures how far real-world buying buzz is outpacing the 30-day stock move —
-                        from Under the Radar (85+) to Priced In (0–34).
+                        From Under the Radar (buzz ahead of the move) to Fading Buzz (chatter cooling
+                        while the stock is still elevated).
                     </p>
                 </div>
             </div>
