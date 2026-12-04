@@ -14,12 +14,10 @@ import {
 } from "@/src/lib/signalCards";
 import { cx } from "@/utils/cx";
 
-const EMPTY_QUOTE_FALLBACK = "No quote text captured for this receipt yet.";
-
-function receiptQuoteText(quote: string | null | undefined, isSummary: boolean): string {
+function receiptQuoteText(quote: string | null | undefined, isSummary: boolean): string | null {
     const trimmed = (quote ?? "").trim();
-    if (trimmed) return isSummary ? trimmed : `“${trimmed}”`;
-    return EMPTY_QUOTE_FALLBACK;
+    if (!trimmed) return null;
+    return isSummary ? trimmed : `“${trimmed}”`;
 }
 
 interface SignalCardProps {
@@ -120,23 +118,25 @@ export function SignalCard({
             </div>
 
             <div className="mt-4 min-h-0 flex-1 overflow-hidden">
-                {card.featuredReceipt ? (
-                    <blockquote className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl bg-white px-3 py-2.5 ring-1 ring-slate-200/70">
-                        <p className="shrink-0 text-xs font-semibold text-slate-600">
-                            {card.featuredReceipt.source}
-                        </p>
-                        <p className="mt-1 min-h-0 flex-1 overflow-hidden text-sm leading-snug text-slate-800 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:4]">
-                            {receiptQuoteText(
-                                card.featuredReceipt.quote,
-                                card.featuredReceipt.signal === "Channel Summary",
-                            )}
-                        </p>
-                    </blockquote>
-                ) : (
-                    <div className="rounded-xl bg-white px-3 py-2.5 text-sm text-slate-600 ring-1 ring-slate-200/60">
-                        No live consumer receipt for this signal date yet.
-                    </div>
-                )}
+                {(() => {
+                    const quoteText = card.featuredReceipt
+                        ? receiptQuoteText(
+                              card.featuredReceipt.quote,
+                              card.featuredReceipt.signal === "Channel Summary",
+                          )
+                        : null;
+                    if (!card.featuredReceipt || !quoteText) return null;
+                    return (
+                        <blockquote className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl bg-white px-3 py-2.5 ring-1 ring-slate-200/70">
+                            <p className="shrink-0 text-xs font-semibold text-slate-600">
+                                {card.featuredReceipt.source}
+                            </p>
+                            <p className="mt-1 min-h-0 flex-1 overflow-hidden text-sm leading-snug text-slate-800 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:4]">
+                                {quoteText}
+                            </p>
+                        </blockquote>
+                    );
+                })()}
             </div>
 
             <footer className="relative z-10 mt-auto flex shrink-0 items-center justify-between gap-2 border-t border-slate-200/80 bg-white pt-3">

@@ -89,7 +89,7 @@ const COMPLAINT_RE =
     /\b(issue|horrid|broken|fake|fakes|defect|customer service|refund|scam|lawsuit|worst|terrible|awful|trash|boycott\w*|unplayable|waste of money|disappointed|hate this|sucks|overpriced|skip this|regret\w*)\b/i;
 
 const BOILERPLATE_RE =
-    /wikipedia|wikimedia|welcome to\s+|official website|shop by departments|investor relations|stock price|yahoo finance|case study|organic strategy|community participation|the site owner hides|link to reddit\.com/i;
+    /wikipedia|wikimedia|welcome to\s+|official website|shop by departments|investor relations|stock price|yahoo finance|case study|organic strategy|community participation|the site owner hides|site owner hide|link to (?:reddit|instagram|facebook|tiktok)\.com|duckduckgo|meta description|all rights reserved|privacy policy|terms of (?:use|service)/i;
 
 function isBoilerplateReceipt(receipt: SocialReceipt): boolean {
     const blob = `${receipt.quote || ""}\n${receipt.url || ""}\n${receipt.source || ""}`;
@@ -452,20 +452,6 @@ export function filterReceiptsForPlatforms(
     );
 }
 
-function platformFallbackReceipt(platforms: PlatformFilterId[]): SocialReceipt {
-    const labels =
-        platforms.length === 1
-            ? platforms[0]
-            : platforms.length === 2
-              ? `${platforms[0]} or ${platforms[1]}`
-              : `${platforms.slice(0, -1).join(", ")}, or ${platforms[platforms.length - 1]}`;
-    return {
-        signal: "Channel Summary",
-        source: platforms.length === 1 ? platforms[0] : "Selected sources",
-        quote: `No live consumer receipt from ${labels} for this signal date yet.`,
-    };
-}
-
 /**
  * Re-score Buying Buzz / spectrum and swap the featured quote for the active
  * Signal Source selection. Does not hide cards — empty selection = All Sources.
@@ -504,8 +490,7 @@ export function projectCardForPlatforms(
     const band = gapBandFromUnpriced(unpricedGap, buyingBuzz, card.priceChange30d);
     const fadingBuzz = isFadingBuzz(buyingBuzz, card.priceChange30d);
     const channelReceipts = filterReceiptsForPlatforms(card.receipts, selected);
-    const featuredReceipt =
-        pickFeaturedReceipt(channelReceipts) ?? platformFallbackReceipt(selected);
+    const featuredReceipt = pickFeaturedReceipt(channelReceipts);
 
     return {
         ...card,

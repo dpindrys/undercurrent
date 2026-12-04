@@ -95,10 +95,51 @@ SIZING_ONLY_PATTERNS = [
     r"\brun\s+small\b",
     r"\bsize\s+chart\b",
 ]
-RECEIPT_MIN_CHARS = 60
+# Vague advice / undecided shopper questions — never Real Consumer Proof.
+QUESTION_FAIL_PATTERNS = [
+    r"\bshould\s+i\s+buy\b",
+    r"\bshould\s+i\s+get\b",
+    r"\bis\s+it\s+worth\b",
+    r"\bworth\s+it\s*\?",
+    r"\banyone\s+(?:try|tried|bought|have)\b",
+    r"\bthoughts\s+on\b",
+    r"\brecommendations?\s*\?",
+    r"\blooking\s+for\s+advice\b",
+    r"\bneed\s+advice\b",
+    r"\bcan\s+someone\s+tell\b",
+    r"\bwhich\s+(?:one|size|color)\b",
+    r"\bhelp\s+me\s+(?:choose|decide)\b",
+    r"\bopinions?\s*\?",
+    r"\bnot\s+listed\s+in\s+ingredients\b",
+]
+# Strict buying-behavior language required for a PASS.
+BUYING_PROOF_PATTERNS = [
+    r"\bbought\b",
+    r"\bordered\b",
+    r"\bpurchased\b",
+    r"\bgrabbed\b",
+    r"\bpick(?:ed)?\s+up\b",
+    r"\brestock\w*\b",
+    r"\bsold[\s-]?out\b",
+    r"\bhunt(?:ing|ed)?\s+for\b",
+    r"\bgifted\b",
+    r"\bgifting\b",
+    r"\bas a gift\b",
+    r"\brecommend(?:ed|ing)?\b",
+    r"\bobsesse[sd]\b",
+    r"\brepurchase[sd]?\b",
+    r"\bmust[\s-]?have\b",
+    r"\bworth\s+every\b",
+    r"\bso\s+worth\s+it\b",
+    r"\bfinally\s+got\b",
+    r"\badded\s+to\s+(?:cart|bag)\b",
+    r"\bcopped\b",
+    r"\bstocked\s+up\b",
+]
+RECEIPT_MIN_CHARS = 50
 RECEIPT_MAX_CHARS = 160
-# Fast heuristic gatekeeper: keep short-but-real consumer receipts (>=25 chars).
-RECEIPT_HEURISTIC_MIN_CHARS = 25
+# Strict consumer-proof floor (no ultra-short vague titles).
+RECEIPT_HEURISTIC_MIN_CHARS = 50
 # Persist up to this many Gatekeeper-filtered consumer quotes per ticker.
 RECEIPT_STORE_LIMIT = 50
 RECEIPT_INSERT_CHUNK = 25
@@ -108,6 +149,9 @@ HEURISTIC_COMPLAINT_PATTERNS = [
     r"\brefund\b",
     r"\bhorrid\b",
     r"\bbroken\b",
+    r"\bworst\b",
+    r"\bterrible\b",
+    r"\breturn(?:ed|ing)?\b",
 ]
 # Negative reviews / rants must never surface as Unpriced Buzz proof.
 NEGATIVE_SENTIMENT_PATTERNS = [
@@ -143,7 +187,27 @@ BOILERPLATE_PATTERNS = [
     r"organic strategy",
     r"community participation",
     r"the site owner hides",
+    r"site owner hide",
     r"link to reddit\.com",
+    r"link to (?:instagram|facebook|tiktok|twitter|x)\.com",
+    r"duckduckgo",
+    r"\bmeta description\b",
+    r"\babout this result\b",
+    r"\ball rights reserved\b",
+    r"\bprivacy policy\b",
+    r"\bterms of (?:use|service)\b",
+]
+# Quote patterns purged from Supabase receipts table.
+UNQUALIFIED_RECEIPT_ILIKE = [
+    "%site owner hides%",
+    "%Wikipedia%",
+    "%wikipedia%",
+    "%Case Study%",
+    "%case study%",
+    "%worst %",
+    "%official website%",
+    "%Wikimedia%",
+    "%link to reddit.com%",
 ]
 # Meta / non-consumer sources that must never land in Real Consumer Proof.
 BLOCKED_RECEIPT_SOURCES = {
@@ -235,6 +299,49 @@ def percentile_scale(values: list[float], low: float = 10.0, high: float = 96.0)
 
 def has_intent(text: str) -> bool:
     return any(re.search(pat, text) for pat in HIGH_INTENT_PATTERNS)
+
+
+def has_buying_proof(text: str) -> bool:
+    """Strict buying / restock / gift / enthusiastic recommend language."""
+    return any(re.search(pat, text) for pat in BUYING_PROOF_PATTERNS)
+
+
+def is_question_or_advice_seeking(text: str) -> bool:
+    blob = (text or "").lower()
+    if any(re.search(pat, blob) for pat in QUESTION_FAIL_PATTERNS):
+        return True
+    if any(re.search(pat, blob) for pat in SIZING_ONLY_PATTERNS):
+        return True
+    # Soft question mark with shopping verbs still undecided.
+    if "?" in blob and re.search(r"\b(?:buy|worth|size|recommend|should)\b", blob):
+        return True
+    return False
+
+
+def hydrate_reddit_post_from_url(url: str, keyword: str) -> dict[str, Any] | None:
+    """
+    Fetch full Reddit post JSON for a permalink so DDGS meta-descriptions
+    never become the saved quote.
+    """
+    link = (url or "").strip()
+    if not link or "reddit.com" not in link.lower():
+        return None
+    # Strip query/fragment and append .json
+    clean = re.sub(r"[?#].*$", "", link).rstrip("/")
+    if clean.endswith(".json"):
+        json_url = clean
+    else:
+        json_url = f"{clean}.json"
+
+    payload = _reddit_get_json(json_url, {})
+    if not payload:
+        return None
+    listing = payload[0] if isinstance(payload, list) and payload else payload
+    if not isinstance(listing, dict):
+        return None
+    children = ((listing.get("data") or {}).get("children")) or []
+    posts = _posts_from_reddit_listing(children, keyword)
+    return posts[0] if posts else None
 
 
 def intent_engagement_weight(post: dict[str, Any]) -> float:
@@ -689,14 +796,16 @@ def _posts_from_reddit_listing(
         selftext = strip_markdown((data.get("selftext") or "").strip())
         if selftext.lower() in {"[removed]", "[deleted]"}:
             selftext = ""
-        selftext = selftext[:500]
-        # Gatekeeper sees full Reddit context: title + selftext[:500].
+        selftext = selftext[:600]
+        # Qualifier sees full Reddit context: title + selftext[:600].
         if title and selftext:
             quote = f"{title}. {selftext}"
         else:
             quote = title or selftext
         quote = strip_markdown(re.sub(r"\s+", " ", quote).strip())
         if not quote:
+            continue
+        if is_boilerplate_receipt(quote, None):
             continue
         subreddit = (data.get("subreddit") or default_subreddit or "reddit").strip()
         permalink = data.get("permalink") or ""
@@ -711,7 +820,7 @@ def _posts_from_reddit_listing(
         full = f"{title}\n{selftext}".strip()
         posts.append(
             {
-                "quote_text": quote[:700],
+                "quote_text": quote[:800],
                 "url": url,
                 "source": f"r/{subreddit}",
                 "score": int(data.get("score") or data.get("ups") or 0),
@@ -902,7 +1011,7 @@ def reddit_search_ddgs(keyword: str) -> list[dict[str, Any]]:
     if not rows:
         return []
 
-    children: list[dict[str, Any]] = []
+    posts: list[dict[str, Any]] = []
     for idx, row in enumerate(rows, start=1):
         link = (row.get("href") or row.get("link") or "").strip()
         title = strip_markdown((row.get("title") or "").strip())
@@ -911,14 +1020,28 @@ def reddit_search_ddgs(keyword: str) -> list[dict[str, Any]]:
             continue
         if is_boilerplate_receipt(title or snippet, link):
             continue
+        # Prefer full Reddit post body over DuckDuckGo meta-descriptions.
+        hydrated = hydrate_reddit_post_from_url(link, keyword)
+        if hydrated:
+            hydrated["score"] = max(int(hydrated.get("score") or 0), max(1, 18 - idx))
+            posts.append(hydrated)
+            continue
+        # If hydration fails, keep ONLY when the title itself is real buying proof —
+        # never save raw "site owner hides" / Wikipedia snippets.
+        if is_boilerplate_receipt(snippet, link) or is_boilerplate_receipt(title, link):
+            continue
+        if not has_buying_proof(f"{title}\n{snippet}") or is_question_or_advice_seeking(
+            f"{title}\n{snippet}"
+        ):
+            continue
         sub = "reddit"
         match = re.search(r"reddit\.com/r/([^/?#]+)", link, flags=re.I)
         if match:
             sub = match.group(1)
-        children.append(
+        children = [
             {
                 "title": title,
-                "selftext": snippet[:500],
+                "selftext": "",  # refuse DDGS body snippets as post content
                 "url": link,
                 "permalink": link,
                 "subreddit": sub,
@@ -926,10 +1049,10 @@ def reddit_search_ddgs(keyword: str) -> list[dict[str, Any]]:
                 "num_comments": 0,
                 "created_utc": datetime.now(tz=timezone.utc).timestamp(),
             }
-        )
-    posts = _posts_from_reddit_listing(children, keyword)
+        ]
+        posts.extend(_posts_from_reddit_listing(children, keyword))
     if posts:
-        print(f"  reddit DDGS fallback: {len(posts)} posts for '{keyword}'")
+        print(f"  reddit DDGS fallback: {len(posts)} hydrated/qualified posts for '{keyword}'")
     return posts
 
 
@@ -1190,10 +1313,16 @@ def _social_hit_row(
     rank: int,
 ) -> dict[str, Any] | None:
     label = _platform_label(site)
-    quote = (title or snippet).strip()
+    title_clean = strip_markdown((title or "").strip())
+    snippet_clean = strip_markdown((snippet or "").strip())
+    # Prefer the public post title; refuse DuckDuckGo/search meta-descriptions.
+    if is_boilerplate_receipt(snippet_clean, link) or is_boilerplate_receipt(title_clean, link):
+        return None
+    quote = title_clean or ""
     if not link or not quote:
         return None
-    if is_boilerplate_receipt(quote, link):
+    blob = f"{title_clean}\n{snippet_clean}"
+    if not has_buying_proof(blob) or is_question_or_advice_seeking(blob):
         return None
     if label in PLATFORM_HOST_SUFFIX and not social_url_matches_platform(link, label):
         return None
@@ -1204,9 +1333,11 @@ def _social_hit_row(
         "score": max(0, 20 - rank),
         "num_comments": 0,
         "created_utc": datetime.now(tz=timezone.utc).timestamp(),
-        "signal_type": "Social Video",
+        "signal_type": classify_signal(blob),
         "keyword": keyword,
-        "body": f"{title}\n{snippet}".lower(),
+        "body": blob.lower(),
+        "title": title_clean,
+        "selftext": "",
         "channel": "social_video",
     }
 
@@ -1505,31 +1636,85 @@ def heuristic_reject_reason(
     company: str = "",
     brand_terms: list[str] | None = None,
 ) -> str | None:
-    """Fast non-LLM reject: brand mismatch, complaints, spam, boilerplate."""
+    """Strict FAIL reasons for the Consumer Proof Qualifier."""
     quote = (post.get("quote_text") or "").strip()
     body = (post.get("body") or quote).strip()
+    title = (post.get("title") or "").strip()
+    selftext = (post.get("selftext") or "").strip()
     url = str(post.get("url") or "")
-    blob = f"{quote}\n{body}\n{url}".lower()
-    if not quote or not url:
-        return "missing quote/url"
+    blob = f"{title}\n{selftext}\n{quote}\n{body}\n{url}".lower()
+    if not url:
+        return "missing url"
     terms = brand_terms if brand_terms is not None else build_brand_terms(company, keywords)
     if not post_matches_brand(post, terms):
         return "missing brand keyword/company match"
+    if is_boilerplate_receipt(blob, url):
+        return "wikipedia/corporate/search boilerplate"
     if is_negative_sentiment(post):
         return "negative sentiment / complaint"
-    if is_boilerplate_receipt(quote, url):
-        return "wikipedia/corporate boilerplate"
+    if any(re.search(pat, blob) for pat in HEURISTIC_COMPLAINT_PATTERNS):
+        return "explicit complaint / return"
+    if any(re.search(pat, blob) for pat in COMPLAINT_PATTERNS):
+        return "complaint language"
+    if any(re.search(pat, blob) for pat in SPAM_PATTERNS):
+        return "spam/giveaway"
+    if is_question_or_advice_seeking(blob):
+        return "sizing/advice question — not proof"
+    if not has_buying_proof(blob):
+        return "no buying/restock/gift/recommend proof"
     source = str(post.get("source") or "").strip().lower()
     if source in BLOCKED_RECEIPT_SOURCES or source == "r/reddit":
         return "blocked meta source"
     platform = consumer_platform_label(post)
     if platform in PLATFORM_HOST_SUFFIX and not social_url_matches_platform(url, platform):
         return f"url host mismatch for {platform}"
-    if any(re.search(pat, blob) for pat in HEURISTIC_COMPLAINT_PATTERNS):
-        return "explicit customer-service complaint"
-    if any(re.search(pat, blob) for pat in SPAM_PATTERNS):
-        return "spam/giveaway"
     return None
+
+
+def build_proof_excerpt(post: dict[str, Any]) -> str | None:
+    """
+    Build a clean 50–160 char self-contained excerpt naming product + buying behavior.
+    Strips markdown ornaments.
+    """
+    title = strip_markdown((post.get("title") or "").strip())
+    selftext = strip_markdown((post.get("selftext") or "").strip())
+    raw_quote = strip_markdown((post.get("quote_text") or "").strip())
+    pieces: list[str] = []
+    for part in (title, selftext, raw_quote):
+        if part and part.lower() not in " ".join(pieces).lower():
+            pieces.append(part)
+    combined = strip_markdown(re.sub(r"\s+", " ", ". ".join(pieces)).strip(" ."))
+    if not combined:
+        return None
+    # Prefer the first 1–2 sentences that still contain buying proof.
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", combined) if s.strip()]
+    chosen = ""
+    for sentence in sentences:
+        trial = f"{chosen} {sentence}".strip() if chosen else sentence
+        if has_buying_proof(trial):
+            chosen = trial
+            if len(chosen) >= RECEIPT_MIN_CHARS:
+                break
+        elif not chosen and has_buying_proof(sentence):
+            chosen = sentence
+            break
+    if not chosen:
+        chosen = combined
+    excerpt = _clip_receipt_quote(chosen)
+    if len(excerpt) < RECEIPT_MIN_CHARS:
+        return None
+    if not has_buying_proof(excerpt):
+        # Keep product context from title if the clipped body lost the verb.
+        with_title = _clip_receipt_quote(
+            f"{title}. {excerpt}" if title and title.lower() not in excerpt.lower() else excerpt
+        )
+        if has_buying_proof(with_title) and len(with_title) >= RECEIPT_MIN_CHARS:
+            excerpt = with_title
+        else:
+            return None
+    if is_question_or_advice_seeking(excerpt) or is_boilerplate_receipt(excerpt):
+        return None
+    return excerpt
 
 
 def _enrich_consumer_receipt(
@@ -1537,7 +1722,7 @@ def _enrich_consumer_receipt(
     *,
     brand_terms: list[str] | None = None,
 ) -> dict[str, Any] | None:
-    """Normalize quote/source for a consumer receipt; None if too short / missing URL."""
+    """PASS path: normalize a qualified buying-proof receipt; None on FAIL."""
     if post.get("signal_type") == "Investor Buzz" or is_finance_post(post):
         return None
     url = str(post.get("url") or "").strip()
@@ -1545,31 +1730,21 @@ def _enrich_consumer_receipt(
         return None
     if brand_terms is not None and not post_matches_brand(post, brand_terms):
         return None
-    if is_negative_sentiment(post):
+    reason = heuristic_reject_reason(post, [], brand_terms=brand_terms or [])
+    if reason:
         return None
-    raw = (post.get("quote_text") or "").strip()
-    if len(raw) < RECEIPT_HEURISTIC_MIN_CHARS:
-        body = re.sub(r"\s+", " ", (post.get("body") or "").strip())
-        if body and body.lower() not in raw.lower():
-            raw = f"{raw}. {body}".strip(" .")
-    quote = _clip_receipt_quote(raw)
-    if len(quote) < RECEIPT_HEURISTIC_MIN_CHARS:
-        return None
-    if is_boilerplate_receipt(quote, url):
-        return None
-    source = str(post.get("source") or "").strip().lower()
-    if source in BLOCKED_RECEIPT_SOURCES or source == "r/reddit":
-        return None
-    blob = f"{quote}\n{(post.get('body') or '')}".lower()
-    if any(re.search(pat, blob) for pat in HEURISTIC_COMPLAINT_PATTERNS):
+    excerpt = build_proof_excerpt(post)
+    if not excerpt:
         return None
     platform = consumer_platform_label(post)
     if platform in PLATFORM_HOST_SUFFIX and not social_url_matches_platform(url, platform):
         return None
     enriched = dict(post)
-    enriched["quote_text"] = quote
+    enriched["quote_text"] = excerpt
     enriched["url"] = url
-    enriched["signal_type"] = (post.get("signal_type") or "Social Signal").strip() or "Social Signal"
+    enriched["signal_type"] = classify_signal(
+        f"{post.get('title') or ''}\n{post.get('selftext') or ''}\n{excerpt}"
+    )
     if platform in {"TikTok", "Instagram", "Facebook"}:
         enriched["source"] = platform
     elif not str(enriched.get("source") or "").startswith("r/"):
@@ -1582,7 +1757,7 @@ def heuristic_gatekeeper(
     company: str,
     keywords: list[str],
 ) -> list[dict[str, Any]]:
-    """Fast non-LLM filter: brand-matched positive consumer quotes only."""
+    """Hard-heuristic Consumer Proof Qualifier (PASS / FAIL)."""
     brand_terms = build_brand_terms(company, keywords)
     scored: list[tuple[float, dict[str, Any]]] = []
     rejected = 0
@@ -1599,19 +1774,20 @@ def heuristic_gatekeeper(
             continue
         quote = enriched["quote_text"]
         length_score = 1.0 if RECEIPT_MIN_CHARS <= len(quote) <= RECEIPT_MAX_CHARS else 0.55
-        intent_score = 1.5 if has_intent((post.get("body") or quote).lower()) else 0.5
-        engagement = min(post.get("score") or 0, 100) / 40.0 + min(post.get("num_comments") or 0, 50) / 25.0
+        engagement = min(post.get("score") or 0, 100) / 40.0 + min(
+            post.get("num_comments") or 0, 50
+        ) / 25.0
         platform = consumer_platform_label(enriched)
         platform_bonus = (
             0.45 if platform in {"TikTok", "Instagram"} else 0.35 if platform == "Facebook" else 0.0
         )
-        total = length_score + intent_score + engagement + platform_bonus
+        total = length_score + 1.5 + engagement + platform_bonus
         enriched["gatekeeper"] = "heuristic"
         scored.append((total, enriched))
 
     scored.sort(key=lambda item: item[0], reverse=True)
     kept = _interleave_platform_receipts(scored, RECEIPT_STORE_LIMIT)
-    print(f"  gatekeeper(heuristic): pool={len(posts)} rejected={rejected} kept={len(kept)}")
+    print(f"  qualifier(heuristic): pool={len(posts)} fail={rejected} pass={len(kept)}")
     return kept
 
 
@@ -1622,25 +1798,8 @@ def fallback_keep_receipts(
     company: str = "",
     keywords: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """
-    Last-resort keep path when the main gatekeeper returns too few quotes.
-    Still requires brand match + positive sentiment + URL.
-    """
-    brand_terms = build_brand_terms(company, keywords or [])
-    scored: list[tuple[float, dict[str, Any]]] = []
-    for post in posts:
-        enriched = _enrich_consumer_receipt(post, brand_terms=brand_terms)
-        if enriched is None:
-            continue
-        if any(re.search(pat, (enriched["quote_text"] or "").lower()) for pat in SPAM_PATTERNS):
-            continue
-        engagement = float(post.get("score") or 0) + float(post.get("num_comments") or 0)
-        enriched["gatekeeper"] = "fallback"
-        scored.append((engagement, enriched))
-    scored.sort(key=lambda item: item[0], reverse=True)
-    kept = _interleave_platform_receipts(scored, limit)
-    print(f"  gatekeeper(fallback): kept {len(kept)} receipt(s) from {len(posts)} candidates")
-    return kept
+    """Deprecated loose path — now identical to the strict heuristic qualifier."""
+    return heuristic_gatekeeper(posts, company, keywords or [])[:limit]
 
 
 def _interleave_platform_receipts(
@@ -1708,12 +1867,22 @@ def _parse_gatekeeper_json(raw: str) -> list[dict[str, Any]]:
     for row in payload:
         if not isinstance(row, dict):
             continue
-        quote = _clip_receipt_quote(str(row.get("quote") or row.get("quote_text") or ""))
+        # Binary qualifier: skip explicit FAILs when the model returns a verdict.
+        verdict = str(row.get("verdict") or row.get("pass") or "pass").strip().lower()
+        if verdict in {"fail", "false", "0", "no"}:
+            continue
+        quote = _clip_receipt_quote(
+            str(row.get("excerpt") or row.get("quote") or row.get("quote_text") or "")
+        )
         platform = str(row.get("platform") or row.get("source") or "Reddit").strip()
         url = str(row.get("url") or "").strip()
         if not quote or not url:
             continue
-        if len(quote) < RECEIPT_HEURISTIC_MIN_CHARS:
+        if len(quote) < RECEIPT_MIN_CHARS:
+            continue
+        if is_boilerplate_receipt(quote, url):
+            continue
+        if is_question_or_advice_seeking(quote) or not has_buying_proof(quote):
             continue
         cleaned.append(
             {
@@ -1725,10 +1894,12 @@ def _parse_gatekeeper_json(raw: str) -> list[dict[str, Any]]:
                 "num_comments": 0,
                 "created_utc": datetime.now(tz=timezone.utc).timestamp(),
                 "body": quote.lower(),
+                "title": quote,
+                "selftext": "",
                 "gatekeeper": "llm",
             }
         )
-    return cleaned[:3]
+    return cleaned[:12]
 
 
 def llm_receipt_gatekeeper(
@@ -1741,22 +1912,23 @@ def llm_receipt_gatekeeper(
     anthropic_key: str | None,
 ) -> list[dict[str, Any]] | None:
     """
-    Ask gpt-4o-mini or claude-3-5-haiku for the top 3 crisp consumer receipts.
+    Strict binary Consumer Proof Qualifier via gpt-4o-mini or claude-3-5-haiku.
     Returns None when no API key / request fails so caller can heuristic-fallback.
     """
     if not openai_key and not anthropic_key:
         return None
 
     candidates = []
-    for post in posts[:18]:
+    for post in posts[:24]:
         if post.get("signal_type") == "Investor Buzz" or is_finance_post(post):
             continue
         candidates.append(
             {
                 "platform": consumer_platform_label(post),
                 "source": post.get("source"),
-                "quote": (post.get("quote_text") or "")[:280],
-                "body": (post.get("body") or "")[:280],
+                "title": (post.get("title") or "")[:200],
+                "selftext": (post.get("selftext") or "")[:600],
+                "quote": (post.get("quote_text") or "")[:400],
                 "url": post.get("url"),
                 "score": post.get("score") or 0,
             }
@@ -1765,24 +1937,26 @@ def llm_receipt_gatekeeper(
         return []
 
     system = (
-        "You are Undercurrent's Receipt Gatekeeper. Select only POSITIVE consumer-demand proof: "
-        "excitement, restock hunting, sell-outs, lines, repeat purchases, or 'worth it' praise. "
-        "Every quote MUST explicitly mention the company or a brand keyword. "
-        "REJECT negative reviews, bugs, 'worst/terrible/trash/hate/disappointed/overpriced' rants, "
-        "unrelated subreddit posts, vague titles without product context, CS/defect complaints, "
-        "sizing-only questions, and spam/giveaway hashtags. Return JSON only."
+        "You are Undercurrent's Consumer Proof Qualifier. Apply a STRICT binary PASS/FAIL. "
+        "PASS ONLY IF a real consumer describes buying, restocking, hunting for, gifting, or "
+        "enthusiastically recommending the brand's product. "
+        "FAIL IMMEDIATELY IF it is a sizing/fit question ('should I buy', 'worth it?'), a "
+        "complaint/bug/return ('worst', 'broke', 'refund', 'terrible'), corporate/ad copy, "
+        "Wikipedia/search meta text, or an off-topic mention. "
+        "For every PASS, return a clean self-contained 1–2 sentence excerpt "
+        f"({RECEIPT_MIN_CHARS}-{RECEIPT_MAX_CHARS} characters) with NO markdown (#,*) that clearly "
+        "names the product and buying behavior. Return JSON only."
     )
     user = {
         "ticker": ticker,
         "company": company,
         "keywords": keywords[:6],
         "instructions": (
-            "Return up to 3 receipts as JSON: "
-            '{"receipts":[{"quote":"...","platform":"Reddit|TikTok|Instagram|Facebook",'
+            "Return JSON: "
+            '{"receipts":[{"verdict":"PASS|FAIL","excerpt":"...","platform":"Reddit|TikTok|Instagram|Facebook",'
             '"url":"https://...","signal_type":"Purchase Intent|Sell-Out Signal|Traffic Signal"}]} '
-            "Each quote must be a crisp self-contained 1–2 sentence POSITIVE consumer proof "
-            f"({RECEIPT_MIN_CHARS}-{RECEIPT_MAX_CHARS} chars) naming the product, sell-out, or buying behavior. "
-            "Reject any negative sentiment. Use only provided candidate URLs. Do not invent links."
+            "Include PASS rows only when undeniable buyer proof. Use only provided candidate URLs. "
+            "Do not invent links or quotes."
         ),
         "candidates": candidates,
     }
@@ -1857,13 +2031,35 @@ def apply_receipt_gatekeeper(
     anthropic_key: str | None,
 ) -> list[dict[str, Any]]:
     """
-    Cross-platform quality filter before writing receipts.
+    Strict Consumer Proof Qualifier before writing receipts.
 
-    Always runs the fast heuristic path so we can store up to 50 quotes with
-    near-zero API cost. Optional LLM keys are ignored here (kept for call-site
-    compatibility / future re-ranking).
+    Prefer LLM PASS/FAIL when OPENAI_API_KEY / ANTHROPIC_API_KEY is set; always
+    fall back to the hard buying-proof heuristic. Never keeps vague questions,
+    complaints, or search-engine boilerplate.
     """
-    del ticker, openai_key, anthropic_key  # call-site compatibility
+    brand_terms = build_brand_terms(company, keywords)
+    llm_kept = llm_receipt_gatekeeper(
+        posts,
+        company=company,
+        ticker=ticker,
+        keywords=keywords,
+        openai_key=openai_key,
+        anthropic_key=anthropic_key,
+    )
+    if llm_kept is not None:
+        # Re-validate LLM excerpts with the same hard FAIL rules.
+        scored: list[tuple[float, dict[str, Any]]] = []
+        for post in llm_kept:
+            enriched = _enrich_consumer_receipt(post, brand_terms=brand_terms)
+            if enriched is None:
+                continue
+            enriched["gatekeeper"] = "llm"
+            scored.append((float(post.get("score") or 0), enriched))
+        kept = _interleave_platform_receipts(scored, RECEIPT_STORE_LIMIT)
+        print(f"  qualifier(llm): candidates={len(posts)} pass={len(kept)}")
+        if kept:
+            return kept
+        print("  qualifier(llm): zero PASS after re-check — falling back to heuristic")
     return heuristic_gatekeeper(posts, company, keywords)
 
 
@@ -2039,18 +2235,9 @@ def compute_social_metrics(
         openai_key=openai_key,
         anthropic_key=anthropic_key,
     )
-    # Never leave Real Consumer Proof empty when the pool had usable quotes.
-    if len(gated_receipts) < 10 and consumer_pool:
-        fallback = fallback_keep_receipts(
-            consumer_pool,
-            limit=RECEIPT_STORE_LIMIT,
-            company=company,
-            keywords=gate_keywords,
-        )
-        if len(fallback) > len(gated_receipts):
-            gated_receipts = fallback
+    # Empty is better than filler — never backfill with unqualified snippets.
 
-    # Persist up to 50 gated consumer proofs + tagged investor receipts (UI filters Investor Buzz).
+    # Persist up to 50 qualified consumer proofs + tagged investor receipts (UI filters Investor Buzz).
     consumer_kept = gated_receipts[:RECEIPT_STORE_LIMIT]
     mixed_receipts = consumer_kept + investor_receipts
     final_receipts: list[dict[str, Any]] = []
@@ -2197,6 +2384,30 @@ def upsert_daily_signal(client: Client, row: dict[str, Any]) -> None:
     raise SystemExit("Failed to upsert daily_signals after stripping optional columns")
 
 
+def purge_unqualified_receipts(client: Client) -> int:
+    """Delete Wikipedia / DDGS meta / complaint noise from the receipts table."""
+    deleted = 0
+    for pattern in UNQUALIFIED_RECEIPT_ILIKE:
+        try:
+            result = client.table("receipts").delete().ilike("quote_text", pattern).execute()
+            batch = len(result.data or [])
+            deleted += batch
+            if batch:
+                print(f"  purged {batch} receipt(s) matching {pattern!r}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"  WARNING purge {pattern!r}: {exc}")
+    try:
+        result = client.table("receipts").delete().eq("source", "r/reddit").execute()
+        batch = len(result.data or [])
+        deleted += batch
+        if batch:
+            print(f"  purged {batch} receipt(s) with source='r/reddit'")
+    except Exception as exc:  # noqa: BLE001
+        print(f"  WARNING purge source r/reddit: {exc}")
+    print(f"Purged {deleted} unqualified receipt row(s)")
+    return deleted
+
+
 def replace_receipts(client: Client, signal_date: str, ticker: str, receipts: list[dict[str, Any]]) -> None:
     """
     Replace receipts for (ticker, signal_date).
@@ -2223,8 +2434,15 @@ def replace_receipts(client: Client, signal_date: str, ticker: str, receipts: li
         )
 
     if not payload:
-        # Never wipe a good prior write when today's scrape timed out / returned nothing.
-        print(f"  receipts upsert {ticker}: 0 clean quotes — preserving existing rows")
+        # Prefer an empty card over preserving yesterday's Wikipedia / DDGS junk.
+        try:
+            client.table("receipts").delete().eq("signal_date", signal_date).eq(
+                "ticker", ticker
+            ).execute()
+        except Exception as exc:  # noqa: BLE001
+            print(f"  ERROR receipts clear {ticker}@{signal_date}: {exc}")
+            raise
+        print(f"  receipts upsert {ticker}: 0 qualified quotes — cleared day")
         return
 
     try:
@@ -2273,17 +2491,32 @@ def copy_forward_receipts(
         return []
     prior_date = rows[0].get("signal_date")
     prior = [r for r in rows if r.get("signal_date") == prior_date]
-    print(f"  receipts copy-forward {ticker}: reusing {len(prior)} quote(s) from {prior_date}")
-    return [
-        {
-            "signal_type": r.get("signal_type") or "Social Signal",
-            "source": r.get("source") or "Reddit",
-            "quote_text": r.get("quote_text") or "",
-            "url": r.get("url"),
-        }
-        for r in prior
-        if (r.get("quote_text") or "").strip()
-    ]
+    reused: list[dict[str, Any]] = []
+    for r in prior:
+        quote = str(r.get("quote_text") or "").strip()
+        url = str(r.get("url") or "")
+        if len(quote) < RECEIPT_MIN_CHARS:
+            continue
+        if is_boilerplate_receipt(quote, url):
+            continue
+        if is_question_or_advice_seeking(quote) or not has_buying_proof(quote):
+            # Investor buzz may not have buying verbs — keep those tagged rows only.
+            signal_type = str(r.get("signal_type") or "")
+            if not signal_type.lower().startswith("investor"):
+                continue
+        reused.append(
+            {
+                "signal_type": r.get("signal_type") or "Social Signal",
+                "source": r.get("source") or "Reddit",
+                "quote_text": quote,
+                "url": r.get("url"),
+            }
+        )
+    print(
+        f"  receipts copy-forward {ticker}: reusing {len(reused)}/{len(prior)} "
+        f"qualified quote(s) from {prior_date}"
+    )
+    return reused
 
 
 def gather_ticker(
@@ -2725,6 +2958,8 @@ def main() -> int:
     openai_key = env.get("OPENAI_API_KEY")
     anthropic_key = env.get("ANTHROPIC_API_KEY")
     trend_clusters = load_trend_clusters()
+    print("Purging unqualified receipt noise from Supabase…")
+    purge_unqualified_receipts(client)
 
     if args.all:
         only = None
